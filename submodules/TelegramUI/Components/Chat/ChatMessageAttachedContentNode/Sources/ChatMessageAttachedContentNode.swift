@@ -82,8 +82,12 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
     }
     
     private var backgroundView: MessageInlineBlockBackgroundView?
+    private var musicCardNode: AyuMusicLinkCardNode?
     /// The tinted block a link preview, game or invoice is drawn in, in this node's coordinates.
     public var inlineBlockFrame: CGRect? {
+        if let musicCardNode = self.musicCardNode {
+            return musicCardNode.frame
+        }
         return self.backgroundView?.frame
     }
     
@@ -727,9 +731,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                     } else if let attribute = attribute as? ViewCountMessageAttribute {
                         viewCount = attribute.count
                     } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = chatLocation {
-                        if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                            dateReplies = Int(attribute.count)
-                        }
+                        dateReplies = chatMessageDateReplyCount(message: message, attribute: attribute)
                     } else if let attribute = attribute as? PaidStarsMessageAttribute, message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                         starsCount = attribute.stars.value
                     }
@@ -1025,6 +1027,10 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                         
                         let themeUpdated = self.theme !== presentationData.theme || self.mainColor != mainColor
                         
+                        if let musicCardNode = self.musicCardNode {
+                            self.musicCardNode = nil
+                            musicCardNode.removeFromSupernode()
+                        }
                         self.context = context
                         self.message = message
                         self.media = mediaAndFlags?.0.first
@@ -1653,6 +1659,323 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
             })
         }
     }
+
+    public typealias AsyncMusicLayout = (
+        _ presentationData: ChatPresentationData,
+        _ associatedData: ChatMessageItemAssociatedData,
+        _ attributes: ChatMessageEntryAttributes,
+        _ context: AccountContext,
+        _ controllerInteraction: ChatControllerInteraction,
+        _ message: EngineRawMessage,
+        _ messageRead: Bool,
+        _ chatLocation: ChatLocation,
+        _ musicLink: AyuMusicLinkKind,
+        _ webpage: TelegramMediaWebpageLoadedContent,
+        _ cachedMetadata: AyuMusicLinkMetadata?,
+        _ allowActions: Bool,
+        _ layoutConstants: ChatMessageItemLayoutConstants,
+        _ preparePosition: ChatMessageBubblePreparePosition,
+        _ constrainedSize: CGSize
+    ) -> (CGFloat, (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void)))
+
+    public func asyncMusicLayout() -> AsyncMusicLayout {
+        let makeStatusLayout = ChatMessageDateAndStatusNode.asyncLayout(self.statusNode)
+
+        return { [weak self] presentationData, associatedData, attributes, context, controllerInteraction, message, messageRead, chatLocation, musicLink, webpage, cachedMetadata, allowActions, layoutConstants, _, constrainedSize in
+            let isPreview = presentationData.isPreview
+            var incoming = message.effectivelyIncoming(context.account.peerId)
+            if let subject = associatedData.subject, case let .messageOptions(_, _, info) = subject {
+                if case .forward = info {
+                    incoming = false
+                } else if case let .link(link) = info, link.isCentered {
+                    incoming = true
+                }
+            }
+
+            var bubbleStyle: ChatMessageBubbleStyle = .bubble
+            if !presentationData.chatBubbleCorners.bubbleMode {
+                var isMessageOptions = false
+                if let subject = associatedData.subject, case .messageOptions = subject {
+                    isMessageOptions = true
+                }
+                bubbleStyle = chatMessageBubbleStyle(bubbleMode: false, isMessageOptions: isMessageOptions, incoming: incoming, message: message)
+            }
+
+            var isReplyThread = false
+            if case .replyThread = chatLocation {
+                isReplyThread = true
+            }
+
+            let leftInset = layoutConstants.text.bubbleInsets.left
+            let rightInset = layoutConstants.text.bubbleInsets.right
+            let availableCardWidth = max(160.0, constrainedSize.width - leftInset - rightInset)
+            let preferredCardWidth = min(availableCardWidth, max(AyuMusicLinkCardNode.preferredMinWidth, min(availableCardWidth, AyuMusicLinkCardNode.preferredMaxWidth)))
+            let initialWidth = preferredCardWidth + leftInset + rightInset
+            let statusBackgroundSpacing: CGFloat = 9.0
+
+            return (initialWidth, { constrainedSize, position in
+                let maxInnerWidth = max(160.0, constrainedSize.width - leftInset - rightInset)
+                var actualWidth = min(maxInnerWidth, max(AyuMusicLinkCardNode.preferredMinWidth, min(maxInnerWidth, AyuMusicLinkCardNode.preferredMaxWidth)))
+
+                var edited = false
+                if attributes.updatingMedia != nil {
+                    edited = true
+                }
+                var viewCount: Int?
+                var dateReplies = 0
+                var starsCount: Int64?
+                var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: context.account.peerId, accountPeer: associatedData.accountPeer, message: message)
+                if message.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) || presentationData.isPreview {
+                    dateReactionsAndPeers = ([], [])
+                }
+                for attribute in message.attributes {
+                    if let attribute = attribute as? EditedMessageAttribute {
+                        edited = !attribute.isHidden
+                    } else if let attribute = attribute as? ViewCountMessageAttribute {
+                        viewCount = attribute.count
+                    } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = chatLocation {
+                        dateReplies = chatMessageDateReplyCount(message: message, attribute: attribute)
+                    } else if let attribute = attribute as? PaidStarsMessageAttribute, message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
+                        starsCount = attribute.stars.value
+                    }
+                }
+
+                let dateFormat: MessageTimestampStatusFormat = presentationData.isPreview ? .full : .regular
+                let dateText = stringForMessageTimestampStatus(context: context, message: EngineMessage(message), dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, strings: presentationData.strings, format: dateFormat, associatedData: associatedData)
+
+                let statusType: ChatMessageDateAndStatusType
+                if incoming {
+                    statusType = .BubbleIncoming
+                } else {
+                    if message.flags.contains(.Failed) {
+                        statusType = .BubbleOutgoing(.Failed)
+                    } else if (message.flags.isSending && !message.isSentOrAcknowledged) || attributes.updatingMedia != nil {
+                        statusType = .BubbleOutgoing(.Sending)
+                    } else {
+                        statusType = .BubbleOutgoing(.Sent(read: messageRead))
+                    }
+                }
+
+                let maxStatusContentWidth: CGFloat = constrainedSize.width - leftInset - rightInset
+                var statusLayoutAndContinue: (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageDateAndStatusNode))?
+                if case .customChatContents = associatedData.subject {
+                } else if !presentationData.chatBubbleCorners.hasTails {
+                } else if bubbleStyle.hidesIncomingStatus {
+                } else if case let .messageOptions(_, _, info) = associatedData.subject, case let .link(link) = info, link.isCentered {
+                } else if case let .linear(_, bottom) = position {
+                    switch bottom {
+                    case .None, .Neighbour(_, .footer, _):
+                        if message.adAttribute == nil {
+                            let statusLayoutAndContinueValue = makeStatusLayout(ChatMessageDateAndStatusNode.Arguments(
+                                context: context,
+                                presentationData: presentationData,
+                                edited: edited && !isPreview,
+                                impressionCount: !isPreview ? viewCount : nil,
+                                dateText: dateText,
+                                type: statusType,
+                                layoutInput: .trailingContent(
+                                    contentWidth: nil,
+                                    reactionSettings: ChatMessageDateAndStatusNode.TrailingReactionSettings(displayInline: shouldDisplayInlineDateReactions(message: EngineMessage(message), isPremium: associatedData.isPremium, forceInline: associatedData.forceInlineReactions), preferAdditionalInset: false)
+                                ),
+                                constrainedSize: CGSize(width: maxStatusContentWidth, height: CGFloat.greatestFiniteMagnitude),
+                                availableReactions: associatedData.availableReactions,
+                                savedMessageTags: associatedData.savedMessageTags,
+                                reactions: dateReactionsAndPeers.reactions,
+                                reactionPeers: dateReactionsAndPeers.peers,
+                                displayAllReactionPeers: message.id.peerId.namespace == Namespaces.Peer.CloudUser,
+                                areReactionsTags: message.areReactionsTags(accountPeerId: context.account.peerId),
+                                areStarReactionsEnabled: associatedData.areStarReactionsEnabled,
+                                messageEffect: message.messageEffect(availableMessageEffects: associatedData.availableMessageEffects),
+                                replyCount: dateReplies,
+                                starsCount: starsCount,
+                                isPinned: message.tags.contains(.pinned) && !associatedData.isInPinnedListMode && !isReplyThread,
+                                hasAutoremove: message.isSelfExpiring,
+                                canViewReactionList: canViewMessageReactionList(message: EngineMessage(message)),
+                                animationCache: controllerInteraction.presentationContext.animationCache,
+                                animationRenderer: controllerInteraction.presentationContext.animationRenderer
+                            ))
+                            statusLayoutAndContinue = statusLayoutAndContinueValue
+                            actualWidth = max(actualWidth, statusLayoutAndContinueValue.0)
+                        }
+                    default:
+                        break
+                    }
+                }
+
+                let refinedWidth = actualWidth + leftInset + rightInset
+
+                return (refinedWidth, { resultingWidth in
+                    let statusSizeAndApply = statusLayoutAndContinue?.1(resultingWidth - leftInset - rightInset - 6.0)
+                    let topInset: CGFloat = 4.0
+                    let cardWidth = max(160.0, resultingWidth - leftInset - rightInset)
+                    let cardHeight = AyuMusicLinkCardNode.cardHeight(allowActions: allowActions)
+                    let cardFrame = CGRect(x: leftInset, y: topInset, width: cardWidth, height: cardHeight)
+
+                    var totalHeight = topInset + cardHeight + 4.0
+                    if case let .linear(_, bottom) = position {
+                        switch bottom {
+                        case .None, .Neighbour(_, .footer, _):
+                            if let statusSizeAndApply {
+                                totalHeight += statusBackgroundSpacing + statusSizeAndApply.0.height
+                            } else {
+                                totalHeight += 7.0
+                            }
+                        default:
+                            break
+                        }
+                    }
+
+                    let actualSize = CGSize(width: resultingWidth, height: totalHeight)
+                    let cornerRadius: CGFloat = bubbleStyle.isBubbleless ? chatMessageBubblelessInlineBlockCornerRadius : 10.0
+
+                    return (actualSize, { animation, _, _ in
+                        guard let self else {
+                            return
+                        }
+                        self.context = context
+                        self.message = message
+                        self.media = nil
+                        self.theme = presentationData.theme
+                        self.mainColor = UIColor(rgb: musicLink.service.accentColorRGB)
+
+                        self.transformContainer.frame = CGRect(origin: .zero, size: actualSize)
+
+                        if let title = self.title {
+                            self.title = nil
+                            title.textNode.removeFromSupernode()
+                        }
+                        if let subtitle = self.subtitle {
+                            self.subtitle = nil
+                            subtitle.textNode.removeFromSupernode()
+                        }
+                        if let text = self.text {
+                            self.text = nil
+                            text.textNode.removeFromSupernode()
+                        }
+                        if let inlineMedia = self.inlineMedia {
+                            self.inlineMedia = nil
+                            self.inlineMediaValue = nil
+                            inlineMedia.removeFromSupernode()
+                        }
+                        if let contentMedia = self.contentMedia {
+                            self.contentMedia = nil
+                            contentMedia.removeFromSupernode()
+                        }
+                        if let contentInstantVideo = self.contentInstantVideo {
+                            self.contentInstantVideo = nil
+                            contentInstantVideo.removeFromSupernode()
+                        }
+                        if let contentFile = self.contentFile {
+                            self.contentFile = nil
+                            contentFile.removeFromSupernode()
+                        }
+                        if let actionButton = self.actionButton {
+                            self.actionButton = nil
+                            actionButton.removeFromSupernode()
+                        }
+                        if let actionButtonSeparator = self.actionButtonSeparator {
+                            self.actionButtonSeparator = nil
+                            actionButtonSeparator.removeFromSuperlayer()
+                        }
+                        if let titleBadgeLabel = self.titleBadgeLabel {
+                            self.titleBadgeLabel = nil
+                            titleBadgeLabel.removeFromSupernode()
+                        }
+                        if let titleBadgeButton = self.titleBadgeButton {
+                            self.titleBadgeButton = nil
+                            titleBadgeButton.removeFromSupernode()
+                        }
+                        if let closeButton = self.closeButton {
+                            self.closeButton = nil
+                            closeButton.view?.removeFromSuperview()
+                        }
+                        if let giftEmojiLayer = self.giftEmojiLayer {
+                            self.giftEmojiLayer = nil
+                            self.giftEmojiFileId = nil
+                            giftEmojiLayer.removeFromSuperlayer()
+                        }
+                        for layer in self.inlineStickerLayers {
+                            layer.removeFromSuperlayer()
+                        }
+                        self.inlineStickerLayers.removeAll()
+                        if let backgroundView = self.backgroundView {
+                            self.backgroundView = nil
+                            backgroundView.removeFromSuperview()
+                        }
+                        if let tapRecognizer = self.tapRecognizer {
+                            self.tapRecognizer = nil
+                            self.view.removeGestureRecognizer(tapRecognizer)
+                        }
+
+                        let cardNode: AyuMusicLinkCardNode
+                        if let existing = self.musicCardNode {
+                            cardNode = existing
+                            animation.animator.updateFrame(layer: cardNode.layer, frame: cardFrame, completion: nil)
+                        } else {
+                            cardNode = AyuMusicLinkCardNode()
+                            cardNode.openButtonPressed = { [weak self] in
+                                self?.activateAction?()
+                            }
+                            self.musicCardNode = cardNode
+                            self.transformContainer.addSubnode(cardNode)
+                            cardNode.frame = cardFrame
+                        }
+
+                        cardNode.update(
+                            size: cardFrame.size,
+                            musicLink: musicLink,
+                            webpage: webpage,
+                            cachedMetadata: cachedMetadata,
+                            presentationData: presentationData,
+                            context: context,
+                            message: message,
+                            incoming: incoming,
+                            allowActions: allowActions,
+                            cornerRadius: cornerRadius
+                        )
+
+                        if let statusSizeAndApply {
+                            let statusFrame = CGRect(
+                                origin: CGPoint(
+                                    x: actualSize.width - rightInset - statusSizeAndApply.0.width,
+                                    y: actualSize.height - layoutConstants.text.bubbleInsets.bottom - statusSizeAndApply.0.height
+                                ),
+                                size: statusSizeAndApply.0
+                            )
+                            let statusNode = statusSizeAndApply.1(self.statusNode == nil ? .None : animation)
+                            if self.statusNode !== statusNode {
+                                self.statusNode?.removeFromSupernode()
+                                self.statusNode = statusNode
+                                self.addSubnode(statusNode)
+
+                                statusNode.reactionSelected = { [weak self] _, value, sourceView in
+                                    guard let self, let message = self.message else {
+                                        return
+                                    }
+                                    controllerInteraction.updateMessageReaction(message, .reaction(value), false, sourceView)
+                                }
+
+                                statusNode.openReactionPreview = { [weak self] gesture, sourceNode, value in
+                                    guard let self, let message = self.message else {
+                                        gesture?.cancel()
+                                        return
+                                    }
+                                    controllerInteraction.openMessageReactionContextMenu(message, sourceNode, gesture, value)
+                                }
+
+                                statusNode.frame = statusFrame
+                            } else {
+                                animation.animator.updateFrame(layer: statusNode.layer, frame: statusFrame, completion: nil)
+                            }
+                        } else if let statusNode = self.statusNode {
+                            self.statusNode = nil
+                            statusNode.removeFromSupernode()
+                        }
+                    })
+                })
+            })
+        }
+    }
     
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
         guard let message = self.message else {
@@ -1706,6 +2029,12 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
     }
     
     public func hasActionAtPoint(_ point: CGPoint) -> Bool {
+        if let musicCardNode = self.musicCardNode, musicCardNode.frame.contains(point) {
+            let localPoint = point.offsetBy(dx: -musicCardNode.frame.minX, dy: -musicCardNode.frame.minY)
+            if musicCardNode.isActionButton(at: localPoint) {
+                return true
+            }
+        }
         if let buttonNode = self.actionButton, buttonNode.frame.contains(point) {
             return true
         }
@@ -1713,6 +2042,19 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
     }
     
     public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
+        if let musicCardNode = self.musicCardNode {
+            if musicCardNode.frame.contains(point) {
+                if gesture == .longTap {
+                    return ChatMessageBubbleContentTapAction(content: .none)
+                }
+                let localPoint = point.offsetBy(dx: -musicCardNode.frame.minX, dy: -musicCardNode.frame.minY)
+                if musicCardNode.isActionButton(at: localPoint) {
+                    return ChatMessageBubbleContentTapAction(content: .ignore)
+                }
+                return self.defaultContentAction()
+            }
+            return ChatMessageBubbleContentTapAction(content: .none)
+        }
         if let text = self.text {
             let textNodeFrame = text.textNode.frame
             if let (index, attributes) = text.textNode.attributesAtPoint(CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY)) {

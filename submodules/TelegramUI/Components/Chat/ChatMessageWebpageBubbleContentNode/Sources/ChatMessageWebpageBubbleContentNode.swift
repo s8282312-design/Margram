@@ -18,6 +18,7 @@ import WallpaperPreviewMedia
 import ChatMessageInteractiveMediaNode
 import ChatMessageAttachedContentNode
 import ChatControllerInteraction
+import SGSimpleSettings
 
 private let titleFont: UIFont = Font.semibold(15.0)
 
@@ -147,6 +148,19 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                                     isConcealed = false
                                 }
                             }
+                            if AyuGramSettings.shared.extra.musicLinkCards, let musicLink = AyuMusicLinkKind.from(webpage: webpage) {
+                                let targetUrl = AyuMusicLinkMetadataStore.shared.cachedMetadata(for: musicLink)?.resolvedURL ?? webpage.url
+                                if !isConcealed, let url = URL(string: targetUrl) {
+                                    UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak strongSelf] opened in
+                                        if !opened, let strongSelf, let currentItem = strongSelf.item {
+                                            currentItem.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: targetUrl, concealed: isConcealed, progress: strongSelf.contentNode.makeProgress()))
+                                        }
+                                    }
+                                    return
+                                }
+                                item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: targetUrl, concealed: isConcealed, progress: strongSelf.contentNode.makeProgress()))
+                                return
+                            }
                             item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: webpage.url, concealed: isConcealed, progress: strongSelf.contentNode.makeProgress()))
                         }
                     }
@@ -167,12 +181,6 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                 return ChatMessageBubbleContentTapAction(content: .none)
             }
             
-            if let file = content.file {
-                if !file.isVideo, !file.isVideoSticker, !file.isAnimated, !file.isAnimatedSticker, !file.isSticker, !file.isMusic {
-                    return ChatMessageBubbleContentTapAction(content: .openMessage)
-                }
-            }
-            
             var isConcealed = true
             if item.message.text.contains(content.url) {
                 isConcealed = false
@@ -182,6 +190,23 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                     isConcealed = false
                 }
             }
+            
+            if AyuGramSettings.shared.extra.musicLinkCards, item.message.adAttribute == nil, let musicLink = AyuMusicLinkKind.from(webpage: content) {
+                let targetUrl = AyuMusicLinkMetadataStore.shared.cachedMetadata(for: musicLink)?.resolvedURL ?? content.url
+                return ChatMessageBubbleContentTapAction(content: .url(ChatMessageBubbleContentTapAction.Url(url: targetUrl, concealed: isConcealed, allowInlineWebpageResolution: false)), hasLongTapAction: false, activate: { [weak self] in
+                    guard let self else {
+                        return nil
+                    }
+                    return self.contentNode.makeProgress()
+                })
+            }
+            
+            if let file = content.file {
+                if !file.isVideo, !file.isVideoSticker, !file.isAnimated, !file.isAnimatedSticker, !file.isSticker, !file.isMusic {
+                    return ChatMessageBubbleContentTapAction(content: .openMessage)
+                }
+            }
+            
             return ChatMessageBubbleContentTapAction(content: .url(ChatMessageBubbleContentTapAction.Url(url: content.url, concealed: isConcealed, allowInlineWebpageResolution: true)), hasLongTapAction: false, activate: { [weak self] in
                 guard let self else {
                     return nil
@@ -211,6 +236,7 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
     override public func asyncLayoutContent() -> (_ item: ChatMessageBubbleContentItem, _ layoutConstants: ChatMessageItemLayoutConstants, _ preparePosition: ChatMessageBubblePreparePosition, _ messageSelection: Bool?, _ constrainedSize: CGSize, _ avatarInset: CGFloat) -> (ChatMessageBubbleContentProperties, CGSize?, CGFloat, (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void))) {
         let currentWebpage = self.webPage
         let currentContentNodeLayout = self.contentNode.asyncLayout(displayGiftIcon: true)
+        let currentContentNodeMusicLayout = self.contentNode.asyncMusicLayout()
         
         return { [weak self] item, layoutConstants, preparePosition, _, constrainedSize, _ in
             var webPage: TelegramMediaWebpage?
@@ -227,12 +253,100 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
             
             var updatedContentNode: ChatMessageAttachedContentNode?
             let contentNodeLayout: ChatMessageAttachedContentNode.AsyncLayout
+            let contentNodeMusicLayout: ChatMessageAttachedContentNode.AsyncMusicLayout
             if currentWebpage == nil || currentWebpage?.webpageId == webPage?.id {
                 contentNodeLayout = currentContentNodeLayout
+                contentNodeMusicLayout = currentContentNodeMusicLayout
             } else {
                 let updatedContentNodeValue = ChatMessageAttachedContentNode()
                 updatedContentNode = updatedContentNodeValue
                 contentNodeLayout = updatedContentNodeValue.asyncLayout(displayGiftIcon: true)
+                contentNodeMusicLayout = updatedContentNodeValue.asyncMusicLayout()
+            }
+            
+            if AyuGramSettings.shared.extra.musicLinkCards,
+               item.message.adAttribute == nil,
+               let webpage = webPageContent,
+               let musicLink = AyuMusicLinkKind.from(webpage: webpage) {
+                let cachedMetadata = AyuMusicLinkMetadataStore.shared.cachedMetadata(for: musicLink)
+                let isFailed = AyuMusicLinkMetadataStore.shared.isMarkedFailed(for: musicLink)
+                let initial = musicLink.initialMetadata(from: webpage)
+                if cachedMetadata != nil || (!isFailed && initial.hasUsableTitle) {
+                    let allowActions = !(item.associatedData.isSuspiciousPeer && item.message.effectivelyIncoming(item.context.account.peerId))
+                    let (initialWidth, continueLayout) = contentNodeMusicLayout(
+                        item.presentationData,
+                        item.associatedData,
+                        item.attributes,
+                        item.context,
+                        item.controllerInteraction,
+                        item.message,
+                        item.read,
+                        item.chatLocation,
+                        musicLink,
+                        webpage,
+                        cachedMetadata,
+                        allowActions,
+                        layoutConstants,
+                        preparePosition,
+                        constrainedSize
+                    )
+                    let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: false, headerSpacing: 8.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none)
+                    return (contentProperties, nil, initialWidth, { constrainedSize, position in
+                        let (refinedWidth, finalizeLayout) = continueLayout(constrainedSize, position)
+                        return (refinedWidth, { boundingWidth in
+                            let (size, apply) = finalizeLayout(boundingWidth)
+                            return (size, { [weak self] animation, synchronousLoads, applyInfo in
+                                guard let self else {
+                                    return
+                                }
+                                self.item = item
+                                self.webPage = webPage
+                                
+                                if let updatedContentNode {
+                                    let previousPosition = self.contentNode.position
+                                    let updatedPosition = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                                    updatedContentNode.openMedia = self.contentNode.openMedia
+                                    updatedContentNode.activateBadgeAction = self.contentNode.activateBadgeAction
+                                    updatedContentNode.activateAction = self.contentNode.activateAction
+                                    updatedContentNode.requestUpdateLayout = self.contentNode.requestUpdateLayout
+                                    updatedContentNode.defaultContentAction = self.contentNode.defaultContentAction
+                                    
+                                    do {
+                                        let contentNode = self.contentNode
+                                        animation.animator.updatePosition(layer: contentNode.layer, position: updatedPosition, completion: nil)
+                                        animation.animator.updateAlpha(layer: contentNode.layer, alpha: 0.0, completion: { [weak contentNode] _ in
+                                            contentNode?.removeFromSupernode()
+                                        })
+                                    }
+                                    
+                                    self.contentNode = updatedContentNode
+                                    self.addSubnode(updatedContentNode)
+                                    
+                                    do {
+                                        apply(.None, synchronousLoads, applyInfo)
+                                        self.contentNode.frame = size.centered(around: previousPosition)
+                                        self.contentNode.alpha = 0.0
+                                        animation.animator.updateAlpha(layer: self.contentNode.layer, alpha: 1.0, completion: nil)
+                                        animation.animator.updatePosition(layer: self.contentNode.layer, position: updatedPosition, completion: nil)
+                                    }
+                                } else {
+                                    self.contentNode.frame = CGRect(origin: CGPoint(), size: size)
+                                    apply(animation, synchronousLoads, applyInfo)
+                                }
+                            })
+                        })
+                    })
+                } else if !isFailed {
+                    AyuMusicLinkMetadataStore.shared.fetchMetadata(
+                        for: musicLink,
+                        fallbackTitle: initial.title,
+                        fallbackArtist: initial.artist
+                    ) { [weak self] metadata in
+                        if metadata != nil {
+                            self?.contentNode.requestUpdateLayout?()
+                        }
+                    }
+                }
             }
             
             var title: String?

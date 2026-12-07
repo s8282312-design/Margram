@@ -195,6 +195,7 @@ private enum AyuProfileExtrasAction: Equatable {
     case chooseListPhoto
     case chooseListVideo
     case removeListBackground
+    case layoutPresets
     case resetStyle
 }
 
@@ -980,12 +981,13 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
         entries.append(.header(id: 640, section: .style, text: s("Ayu.ProfileStyle.Section")))
         entries.append(.color(id: 641, section: .style, key: .chooseAccent, symbol: "paintbrush.fill", title: s("Ayu.ProfileStyle.Accent"), color: style.accent, label: hexLabel(style.accent), enabled: editable))
         entries.append(.color(id: 642, section: .style, key: .choosePlate, symbol: "rectangle.fill", title: s("Ayu.ProfileStyle.Plate"), color: style.plate, label: hexLabel(style.plate), enabled: editable))
+        entries.append(.action(id: 643, section: .style, key: .layoutPresets, symbol: "square.grid.2x2.fill", title: s("Ayu.Designer.Presets"), enabled: editable))
         if !style.isStandard {
-            entries.append(.destructive(id: 643, section: .style, key: .resetStyle, title: s("Ayu.ProfileStyle.Reset"), enabled: editable))
+            entries.append(.destructive(id: 644, section: .style, key: .resetStyle, title: s("Ayu.ProfileStyle.Reset"), enabled: editable))
         }
-        entries.append(.footer(id: 644, section: .style, text: s("Ayu.ProfileStyle.Info")))
-        entries.append(.header(id: 645, section: .opacity, text: s("Ayu.ProfileStyle.Opacity") + " · \(Int((style.opacity * 100.0).rounded()))%"))
-        entries.append(.slider(id: 646, section: .opacity, key: .opacity, value: Int32((style.opacity * 100.0).rounded()), enabled: editable))
+        entries.append(.footer(id: 645, section: .style, text: s("Ayu.ProfileStyle.Info")))
+        entries.append(.header(id: 647, section: .opacity, text: s("Ayu.ProfileStyle.Opacity") + " · \(Int((style.opacity * 100.0).rounded()))%"))
+        entries.append(.slider(id: 648, section: .opacity, key: .opacity, value: Int32((style.opacity * 100.0).rounded()), enabled: editable))
 
         entries.append(.header(id: 650, section: .listBackground, text: s("Ayu.ProfileStyle.ListSection")))
         entries.append(.choice(id: 651, section: .listBackground, key: .listNone, symbol: "rectangle.slash", title: s("Ayu.ProfileStyle.ListNone"), selected: style.list == .none, enabled: editable))
@@ -1480,6 +1482,24 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         case .listMedia:
             model.style.list = .media
             changed()
+        case .layoutPresets:
+            let sheet = ActionSheetController(presentationData: data)
+            var items: [ActionSheetItem] = []
+            for preset in AyuGramProfileDesigner.presets {
+                let localized = i18n(preset.titleKey, locale)
+                let title = localized == preset.titleKey ? preset.fallbackTitle : localized
+                let isCurrent = (model.style.layout ?? [:]) == preset.layout
+                items.append(ActionSheetButtonItem(title: (isCurrent ? "✓ " : "") + title, color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    model.style.layout = preset.layout.isEmpty ? nil : preset.layout
+                    changed()
+                }))
+            }
+            sheet.setItemGroups([
+                ActionSheetItemGroup(items: items),
+                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, color: .accent, action: { [weak sheet] in sheet?.dismissAnimated() })])
+            ])
+            presentControllerImpl?(sheet)
         case .resetStyle:
             model.style = AyuGramProfileStyle.standard
             changed()

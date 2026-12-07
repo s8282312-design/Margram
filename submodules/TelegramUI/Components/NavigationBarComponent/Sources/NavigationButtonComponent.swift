@@ -99,6 +99,38 @@ final class NavigationButtonComponent: Component {
                     contentViews.append(hostedNode.view)
                 }
                 if highlighted {
+                    if AyuAndroidUI.isEnabled {
+                        let circleLayer = CAShapeLayer()
+                        let diameter: CGFloat = 40.0
+                        circleLayer.bounds = CGRect(x: 0.0, y: 0.0, width: diameter, height: diameter)
+                        circleLayer.position = CGPoint(x: self.bounds.midX, y: self.bounds.midY)
+                        circleLayer.path = UIBezierPath(ovalIn: circleLayer.bounds).cgPath
+                        circleLayer.fillColor = (self.currentColor ?? UIColor.label).withAlphaComponent(0.12).cgColor
+                        circleLayer.opacity = 0.0
+                        self.layer.addSublayer(circleLayer)
+
+                        let group = CAAnimationGroup()
+                        group.duration = 0.3
+                        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
+                        group.isRemovedOnCompletion = true
+                        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+                        opacity.values = [1.0, 1.0, 0.0]
+                        opacity.keyTimes = [0.0, 0.45, 1.0]
+                        if UIAccessibility.isReduceMotionEnabled {
+                            group.animations = [opacity]
+                        } else {
+                            let scale = CABasicAnimation(keyPath: "transform.scale")
+                            scale.fromValue = 0.2
+                            scale.toValue = 1.0
+                            group.animations = [scale, opacity]
+                        }
+                        CATransaction.begin()
+                        CATransaction.setCompletionBlock { [weak circleLayer] in
+                            circleLayer?.removeFromSuperlayer()
+                        }
+                        circleLayer.add(group, forKey: "ayuNavRipple")
+                        CATransaction.commit()
+                    }
                     for view in contentViews {
                         view.alpha = 0.6
                     }

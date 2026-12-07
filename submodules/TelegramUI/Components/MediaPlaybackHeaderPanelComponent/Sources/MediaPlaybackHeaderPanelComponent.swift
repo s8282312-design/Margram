@@ -13,6 +13,8 @@ import UndoUI
 import OverlayStatusController
 import TelegramUIPreferences
 import PresentationDataUtils
+import TelegramStringFormatting
+import SGSimpleSettings
 
 public final class MediaPlaybackHeaderPanelComponent: Component {
     public let context: AccountContext
@@ -61,6 +63,13 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         private weak var state: EmptyComponentState?
         
         private var playlistPreloadDisposable: Disposable?
+        private var isExpanded = false
+        private var inlineExpandedView: AyuInlineMusicExpandedView?
+        private var latestPlaybackStatus: MediaPlayerStatus?
+        private var loadedArtworkTrackId: String?
+        private var cachedArtworkImage: UIImage?
+        private var artworkDataDisposable: Disposable?
+        private var artworkFetchDisposable: Disposable?
         
         public override init(frame: CGRect) {
             super.init(frame: frame)
@@ -72,6 +81,258 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         
         deinit {
             self.playlistPreloadDisposable?.dispose()
+            self.artworkDataDisposable?.dispose()
+            self.artworkFetchDisposable?.dispose()
+            self.inlineExpandedView?.removeFromSuperview()
+            self.inlineExpandedView = nil
+        }
+
+        public override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if self.window == nil && self.isExpanded {
+                self.collapseInlineExpanded(animated: false, completion: nil)
+            }
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            if self.isExpanded, let window = self.window, let expandedView = self.inlineExpandedView {
+                expandedView.frame = window.bounds
+                expandedView.updateAnchorFrame(self.convert(self.bounds, to: window))
+            }
+        }
+
+        private func handlePlaybackStatusUpdate(_ status: MediaPlayerStatus) {
+            self.latestPlaybackStatus = status
+            if self.isExpanded {
+                self.syncInlineExpandedView(animated: true)
+            }
+        }
+
+        private func toggleInlineExpanded() {
+            guard AyuGramSettings.shared.extra.musicIsland else {
+                return
+            }
+            if self.isExpanded {
+                self.collapseInlineExpanded(animated: true, completion: nil)
+                return
+            }
+            guard let window = self.window, let component = self.component else {
+                return
+            }
+            self.isExpanded = true
+            let anchorFrame = self.convert(self.bounds, to: window)
+            let expandedView = AyuInlineMusicExpandedView(frame: window.bounds)
+            expandedView.onTogglePlayPause = { [weak self] in
+                self?.panel?.togglePlayPause?()
+            }
+            expandedView.onPrevious = { [weak self] in
+                self?.panel?.playPrevious?()
+            }
+            expandedView.onNext = { [weak self] in
+                self?.panel?.playNext?()
+            }
+            expandedView.onSeek = { [weak self] seconds in
+                guard let self, let component = self.component else {
+                    return
+                }
+                component.context.sharedContext.mediaManager.playlistControl(.seek(seconds), type: component.data.kind)
+            }
+            expandedView.onClosePlayer = { [weak self] in
+                self?.collapseInlineExpanded(animated: true, completion: { [weak self] in
+                    self?.panel?.close?()
+                })
+            }
+            expandedView.onOpenPlayer = { [weak self] in
+                self?.collapseInlineExpanded(animated: true, completion: { [weak self] in
+                    self?.panel?.tapAction?()
+                })
+            }
+            expandedView.onRequestCollapse = { [weak self] in
+                self?.collapseInlineExpanded(animated: true, completion: nil)
+            }
+
+            let state = self.makeInlineState(component: component)
+            expandedView.applyState(state, animated: false)
+            self.inlineExpandedView = expandedView
+            self.syncInlineArtwork(component: component, animated: false)
+
+            window.addSubview(expandedView)
+            if UIAccessibility.isReduceMotionEnabled {
+                self.panel?.view.alpha = 0.0
+            } else {
+                UIView.animate(withDuration: 0.12, animations: {
+                    self.panel?.view.alpha = 0.0
+                })
+            }
+            expandedView.animateExpand(from: anchorFrame)
+        }
+
+        private func collapseInlineExpanded(animated: Bool, completion: (() -> Void)?) {
+            guard self.isExpanded || self.inlineExpandedView != nil else {
+                completion?()
+                return
+            }
+            self.isExpanded = false
+            guard let expandedView = self.inlineExpandedView else {
+                self.panel?.view.alpha = 1.0
+                completion?()
+                return
+            }
+            self.inlineExpandedView = nil
+            if !animated {
+                expandedView.removeFromSuperview()
+                self.panel?.view.alpha = 1.0
+                completion?()
+                return
+            }
+            let anchorFrame = self.window.map { self.convert(self.bounds, to: $0) } ?? CGRect(x: 0.0, y: 0.0, width: self.bounds.width, height: self.bounds.height)
+            UIView.animate(withDuration: 0.16, delay: 0.18, options: [.curveEaseOut], animations: {
+                self.panel?.view.alpha = 1.0
+            }, completion: nil)
+            expandedView.animateCollapse(to: anchorFrame, completion: { [weak self, weak expandedView] in
+                expandedView?.removeFromSuperview()
+                self?.panel?.view.alpha = 1.0
+                completion?()
+            })
+        }
+
+        private func makeInlineState(component: MediaPlaybackHeaderPanelComponent) -> AyuInlineMusicState {
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            let strings = component.strings
+            let item = component.data.item
+            var title = strings.MediaPlayer_UnknownTrack
+            var subtitle = strings.MediaPlayer_UnknownArtist
+            if let displayData = item.displayData {
+                switch displayData {
+                case let .music(trackTitle, performer, _, _, _):
+                    title = trackTitle ?? strings.MediaPlayer_UnknownTrack
+                    subtitle = performer ?? strings.MediaPlayer_UnknownArtist
+                case let .voice(author, peer):
+                    title = author?.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder) ?? ""
+                    if let peer {
+                        if case let .channel(channel) = peer, case .broadcast = channel.info {
+                            subtitle = strings.MusicPlayer_VoiceNote
+                        } else if case .legacyGroup = peer {
+                            subtitle = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
+                        } else if case .channel = peer {
+                            subtitle = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
+                        } else {
+                            subtitle = strings.MusicPlayer_VoiceNote
+                        }
+                    } else {
+                        subtitle = strings.MusicPlayer_VoiceNote
+                    }
+                case let .instantVideo(author, peer, timestamp):
+                    title = author?.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder) ?? ""
+                    if let peer {
+                        switch peer {
+                        case .legacyGroup, .channel:
+                            subtitle = peer.displayTitle(strings: strings, displayOrder: presentationData.nameDisplayOrder)
+                        default:
+                            subtitle = strings.Message_VideoMessage
+                        }
+                    } else {
+                        subtitle = strings.Message_VideoMessage
+                    }
+                    if title == subtitle {
+                        subtitle = humanReadableStringForTimestamp(strings: strings, dateTimeFormat: presentationData.dateTimeFormat, timestamp: timestamp).string
+                    }
+                }
+            }
+
+            let status = self.latestPlaybackStatus ?? MediaPlayerStatus(generationTimestamp: 0.0, duration: 0.0, dimensions: CGSize(), timestamp: 0.0, baseRate: 1.0, seekId: 0, status: .paused, soundEnabled: true)
+            let isPlaying: Bool
+            switch status.status {
+            case .playing:
+                isPlaying = true
+            case let .buffering(_, whilePlaying, _, _):
+                isPlaying = whilePlaying
+            case .paused:
+                isPlaying = false
+            }
+
+            let hasPrevious: Bool
+            let hasNext: Bool
+            switch component.data.playbackOrder {
+            case .regular:
+                hasPrevious = component.data.previousItem != nil
+                hasNext = component.data.nextItem != nil
+            case .reversed:
+                hasPrevious = component.data.nextItem != nil
+                hasNext = component.data.previousItem != nil
+            case .random:
+                hasPrevious = false
+                hasNext = false
+            }
+
+            let canSeek = item.playbackData?.type != .instantVideo && status.duration > 0.0
+            let theme = component.theme
+            return AyuInlineMusicState(
+                trackId: String(describing: item.stableId),
+                title: title,
+                subtitle: subtitle,
+                isPlaying: isPlaying,
+                duration: status.duration,
+                timestamp: status.timestamp,
+                generationTimestamp: status.generationTimestamp,
+                baseRate: status.baseRate > 0.0 ? status.baseRate : 1.0,
+                canSeek: canSeek,
+                hasPrevious: hasPrevious,
+                hasNext: hasNext,
+                isDark: theme.overallDarkAppearance,
+                primaryTextColor: theme.rootController.navigationBar.primaryTextColor,
+                secondaryTextColor: theme.rootController.navigationBar.secondaryTextColor,
+                controlColor: theme.chat.inputPanel.panelControlColor,
+                glassTintColor: theme.rootController.navigationBar.opaqueBackgroundColor
+            )
+        }
+
+        private func syncInlineExpandedView(animated: Bool) {
+            guard self.isExpanded, let expandedView = self.inlineExpandedView, let component = self.component else {
+                return
+            }
+            expandedView.applyState(self.makeInlineState(component: component), animated: animated)
+            self.syncInlineArtwork(component: component, animated: animated)
+        }
+
+        private func syncInlineArtwork(component: MediaPlaybackHeaderPanelComponent, animated: Bool) {
+            guard let expandedView = self.inlineExpandedView else {
+                return
+            }
+            let trackId = String(describing: component.data.item.stableId)
+            if self.loadedArtworkTrackId == trackId, let cached = self.cachedArtworkImage {
+                expandedView.applyArtwork(cached, animated: false)
+                return
+            }
+            let isVoiceOrVideo: Bool
+            switch component.data.kind {
+            case .music:
+                isVoiceOrVideo = false
+            default:
+                isVoiceOrVideo = true
+            }
+            let state = self.makeInlineState(component: component)
+            let fallback = ayuInlineMakeFallbackArtwork(title: state.title, isVoiceOrVideo: isVoiceOrVideo, isDark: component.theme.overallDarkAppearance)
+            expandedView.applyArtwork(fallback, animated: animated)
+
+            if self.loadedArtworkTrackId == trackId {
+                return
+            }
+            self.loadedArtworkTrackId = trackId
+            self.cachedArtworkImage = nil
+            self.artworkDataDisposable?.dispose()
+            self.artworkFetchDisposable?.dispose()
+
+            let (dataDisp, fetchDisp) = ayuInlineLoadTelegramArtwork(account: component.data.account, item: component.data.item, completion: { [weak self] image in
+                guard let self, self.loadedArtworkTrackId == trackId, let image else {
+                    return
+                }
+                self.cachedArtworkImage = image
+                self.inlineExpandedView?.applyArtwork(image, animated: true)
+            })
+            self.artworkDataDisposable = dataDisp
+            self.artworkFetchDisposable = fetchDisp
         }
 
         private func performAction(_ action: @escaping () -> Void) {
@@ -126,12 +387,16 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 }
                 
                 panel.containerNode.headerNode.playbackStatus = delayedStatus
-                |> map { state -> MediaPlayerStatus in
+                |> deliverOnMainQueue
+                |> map { [weak self] state -> MediaPlayerStatus in
+                    let status: MediaPlayerStatus
                     if let stateOrLoading = state?.1, case let .state(state) = stateOrLoading {
-                        return state.status
+                        status = state.status
                     } else {
-                        return MediaPlayerStatus(generationTimestamp: 0.0, duration: 0.0, dimensions: CGSize(), timestamp: 0.0, baseRate: 1.0, seekId: 0, status: .paused, soundEnabled: true)
+                        status = MediaPlayerStatus(generationTimestamp: 0.0, duration: 0.0, dimensions: CGSize(), timestamp: 0.0, baseRate: 1.0, seekId: 0, status: .paused, soundEnabled: true)
                     }
+                    self?.handlePlaybackStatusUpdate(status)
+                    return status
                 }
                 
                 panel.containerNode.headerNode.displayScrubber = component.data.item.playbackData?.type != .instantVideo
@@ -254,6 +519,11 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                             return
                         }
                         component.context.sharedContext.mediaManager.playlistControl(.previous, type: component.data.kind)
+                    })
+                }
+                panel.longPressAction = { [weak self] in
+                    self?.performAction({ [weak self] in
+                        self?.toggleInlineExpanded()
                     })
                 }
                 panel.tapAction = { [weak self] in
@@ -408,6 +678,14 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 ))
             }
             
+            if self.isExpanded {
+                self.syncInlineExpandedView(animated: true)
+                if let window = self.window, let expandedView = self.inlineExpandedView {
+                    expandedView.frame = window.bounds
+                    expandedView.updateAnchorFrame(self.convert(panelFrame, to: window))
+                }
+            }
+
             return size
         }
     }

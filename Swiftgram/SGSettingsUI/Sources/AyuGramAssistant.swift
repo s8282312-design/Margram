@@ -5,8 +5,11 @@ import PhotosUI
 import AsyncDisplayKit
 import Display
 import SwiftSignalKit
+import Postbox
+import TelegramCore
 import AccountContext
 import TelegramPresentationData
+import UndoUI
 import SGSimpleSettings
 import SGStrings
 import ComponentFlow
@@ -459,6 +462,155 @@ private func ayuGramAssistantPostCounted(config: AyuGramAssistantConfig, url: UR
             completion(text, failure, text == nil ? nil : tokens)
         }
     }).resume()
+}
+
+
+func ayuGramAssistantStreamCompletion(
+    prompt: String,
+    system: String?,
+    locale: String,
+    onDelta: @escaping (String) -> Void,
+    onComplete: @escaping (String?, String?) -> Void
+) -> () -> Void {
+    let config = AyuGramAssistantConfig.current
+    if config.provider.needsKey && config.key.isEmpty {
+        DispatchQueue.main.async {
+            onComplete(nil, i18n("Ayu.AINeedKey", locale))
+        }
+        return {}
+    }
+    guard let url = URL(string: config.provider.endpoint) else {
+        DispatchQueue.main.async {
+            onComplete(nil, i18n("Ayu.AIError", locale))
+        }
+        return {}
+    }
+    let defaultSystem = "You are a helpful AI assistant inside AyuGram. Answer directly in the language of the user's message. Use clean Markdown formatting (**bold**, *italic*, `code`, links) when helpful. No filler." + AyuGramAssistantPreferences.promptSuffix
+    let finalSystem = system ?? defaultSystem
+    let payload: [[String: Any]] = [
+        ["role": "system", "content": finalSystem],
+        ["role": "user", "content": prompt]
+    ]
+    let models = ayuGramAssistantModels(config)
+    let supportsSSE = config.provider.needsKey && !config.key.isEmpty
+    if !supportsSSE {
+        var cancelled = false
+        let body: [String: Any] = ["messages": payload]
+        ayuGramAssistantPostCounted(config: config, url: url, body: body, timeout: 90.0, locale: locale, models: models, completion: { text, failure, _ in
+            if cancelled {
+                return
+            }
+            guard let text, !text.isEmpty else {
+                onComplete(nil, failure ?? i18n("Ayu.AIError", locale))
+                return
+            }
+            let cleaned = ayuGramRemoveEmoji(text)
+            let words = cleaned.split(omittingEmptySubsequences: false, whereSeparator: { $0 == " " }).map(String.init)
+            var index = 0
+            let burst = AyuGramAIStreamSettings.wordsPerBurst
+            let interval = AyuGramAIStreamSettings.simulatedStepInterval
+            Foundation.Timer.scheduledTimer(withTimeInterval: interval, repeats: true, block: { timer in
+                if cancelled {
+                    timer.invalidate()
+                    return
+                }
+                let nextEnd = min(words.count, index + burst)
+                let slice = words[index ..< nextEnd].joined(separator: " ")
+                let sep = index == 0 ? "" : " "
+                index = nextEnd
+                onDelta(sep + slice)
+                if index >= words.count {
+                    timer.invalidate()
+                    onComplete(cleaned, nil)
+                }
+            })
+        })
+        return {
+            cancelled = true
+        }
+    }
+
+    let task = Task {
+        let model = models.first ?? config.model
+        var body: [String: Any] = [
+            "model": model,
+            "messages": payload,
+            "stream": true
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 90.0
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer " + config.key, forHTTPHeaderField: "Authorization")
+        if config.provider.id == "gemini" {
+            request.setValue(config.key, forHTTPHeaderField: "x-goog-api-key")
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        var collected = ""
+        do {
+            let (bytes, response) = try await ayuGramAISession.bytes(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status >= 200 && status < 300 {
+                for try await line in bytes.lines {
+                    if Task.isCancelled {
+                        return
+                    }
+                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        continue
+                    }
+                    if trimmed == "data: [DONE]" || trimmed == "[DONE]" {
+                        break
+                    }
+                    if trimmed.hasPrefix("data:") {
+                        let jsonPart = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if jsonPart == "[DONE]" {
+                            break
+                        }
+                        if let data = jsonPart.data(using: .utf8),
+                           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let choices = object["choices"] as? [[String: Any]],
+                           let delta = choices.first?["delta"] as? [String: Any],
+                           let content = delta["content"] as? String,
+                           !content.isEmpty {
+                            collected.append(content)
+                            DispatchQueue.main.async {
+                                onDelta(content)
+                            }
+                        }
+                    }
+                }
+                if !collected.isEmpty {
+                    let finalValue = collected
+                    DispatchQueue.main.async {
+                        onComplete(finalValue, nil)
+                    }
+                    return
+                }
+            }
+        } catch {
+            if Task.isCancelled {
+                return
+            }
+        }
+        if Task.isCancelled {
+            return
+        }
+        body.removeValue(forKey: "stream")
+        ayuGramAssistantPostCounted(config: config, url: url, body: body, timeout: 90.0, locale: locale, models: models, completion: { text, failure, _ in
+            if let text, !text.isEmpty {
+                let cleaned = ayuGramRemoveEmoji(text)
+                onDelta(cleaned)
+                onComplete(cleaned, nil)
+            } else {
+                onComplete(nil, failure ?? i18n("Ayu.AIError", locale))
+            }
+        })
+    }
+    return {
+        task.cancel()
+    }
 }
 
 func ayuGramAssistantMeta(started: Date, tokens: Int?, locale: String) -> String {
@@ -1660,9 +1812,20 @@ private final class AyuGramAssistantDrawer: UIView, UITableViewDataSource, UITab
 }
 
 private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, PHPickerViewControllerDelegate {
+    private let context: AccountContext
     private var presentationData: PresentationData
+    private let presentController: (ViewController) -> Void
+    private let pushController: (ViewController) -> Void
     private let presentNative: (UIViewController) -> Void
     private let titleUpdated: (String?) -> Void
+    private var targetChatPeer: (id: EnginePeer.Id, title: String)?
+    private var activeChatStream: AyuGramAIStream?
+    private var activeChatStreamDisposable: Disposable?
+    private let stopButton = UIButton(type: .system)
+    private let targetChatButton = UIButton(type: .system)
+    private let targetChatBar = UIView()
+    private let targetChatLabel = UILabel()
+    private let targetChatClear = UIButton(type: .system)
     private let drawer: AyuGramAssistantDrawer
     private let tableView = UITableView(frame: CGRect(), style: .plain)
     private let inputBar = UIView()
@@ -1702,8 +1865,11 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
     private var recordingFile: URL?
     private var validLayout: (ContainerViewLayout, CGFloat)?
 
-    init(presentationData: PresentationData, presentNative: @escaping (UIViewController) -> Void, titleUpdated: @escaping (String?) -> Void) {
+    init(context: AccountContext, presentationData: PresentationData, presentController: @escaping (ViewController) -> Void, pushController: @escaping (ViewController) -> Void, presentNative: @escaping (UIViewController) -> Void, titleUpdated: @escaping (String?) -> Void) {
+        self.context = context
         self.presentationData = presentationData
+        self.presentController = presentController
+        self.pushController = pushController
         self.presentNative = presentNative
         self.titleUpdated = titleUpdated
         self.drawer = AyuGramAssistantDrawer(theme: presentationData.theme, locale: presentationData.strings.baseLanguageCode)
@@ -1763,6 +1929,20 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.micButton.addTarget(self, action: #selector(self.micPressed), for: .touchUpInside)
         self.sendButton.setImage(UIImage(systemName: "arrow.up.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30.0)), for: .normal)
         self.sendButton.addTarget(self, action: #selector(self.sendPressed), for: .touchUpInside)
+        self.stopButton.setImage(UIImage(systemName: "stop.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30.0)), for: .normal)
+        self.stopButton.addTarget(self, action: #selector(self.stopStreamPressed), for: .touchUpInside)
+        self.stopButton.isHidden = true
+        self.targetChatButton.setImage(UIImage(systemName: "paperplane.fill", withConfiguration: symbols), for: .normal)
+        self.targetChatButton.addTarget(self, action: #selector(self.pickTargetChatPressed), for: .touchUpInside)
+        self.targetChatBar.layer.cornerRadius = 14.0
+        self.targetChatBar.layer.cornerCurve = .continuous
+        self.targetChatBar.isHidden = true
+        self.targetChatLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.targetChatLabel.lineBreakMode = .byTruncatingTail
+        self.targetChatClear.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.0)), for: .normal)
+        self.targetChatClear.addTarget(self, action: #selector(self.clearTargetChatPressed), for: .touchUpInside)
+        self.targetChatBar.addSubview(self.targetChatLabel)
+        self.targetChatBar.addSubview(self.targetChatClear)
         self.indicator.hidesWhenStopped = true
 
         self.preview.contentMode = .scaleAspectFill
@@ -1786,7 +1966,10 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.inputBar.addSubview(self.attachButton)
         self.inputBar.addSubview(self.field)
         self.inputBar.addSubview(self.micButton)
+        self.inputBar.addSubview(self.targetChatButton)
+        self.inputBar.addSubview(self.targetChatBar)
         self.inputBar.addSubview(self.sendButton)
+        self.inputBar.addSubview(self.stopButton)
         self.inputBar.addSubview(self.indicator)
         self.view.addSubview(self.inputBar)
         self.modelPillLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
@@ -1920,6 +2103,11 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.field.keyboardAppearance = theme.overallDarkAppearance ? .dark : .light
         self.attachButton.tintColor = theme.list.itemSecondaryTextColor
         self.sendButton.tintColor = theme.list.itemAccentColor
+        self.stopButton.tintColor = theme.list.itemAccentColor
+        self.targetChatButton.tintColor = self.targetChatPeer != nil ? theme.list.itemAccentColor : theme.list.itemSecondaryTextColor
+        self.targetChatBar.backgroundColor = theme.list.itemAccentColor.withAlphaComponent(theme.overallDarkAppearance ? 0.22 : 0.14)
+        self.targetChatLabel.textColor = theme.list.itemPrimaryTextColor
+        self.targetChatClear.tintColor = theme.list.itemSecondaryTextColor
         self.removeButton.tintColor = theme.list.itemSecondaryTextColor
         self.indicator.color = theme.list.itemAccentColor
         self.emptyIcon.tintColor = theme.list.itemAccentColor
@@ -1951,18 +2139,26 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         let bottom = layout.insets(options: [.input]).bottom
         let side = layout.safeInsets.left
         let previewHeight: CGFloat = self.attachment == nil ? 0.0 : 64.0
-        let barHeight: CGFloat = 52.0 + previewHeight
+        let barHeight: CGFloat = 52.0 + previewHeight + (self.targetChatPeer == nil ? 0.0 : 32.0)
         let barFrame = CGRect(x: 0.0, y: size.height - bottom - barHeight, width: size.width, height: barHeight + bottom)
         transition.updateFrame(view: self.inputBar, frame: barFrame)
         self.separator.frame = CGRect(x: 0.0, y: 0.0, width: size.width, height: 1.0 / UIScreen.main.scale)
         self.preview.frame = CGRect(x: side + 14.0, y: 8.0, width: 56.0, height: 56.0)
         self.removeButton.frame = CGRect(x: side + 14.0 + 56.0 - 14.0, y: 0.0, width: 28.0, height: 28.0)
-        let row = previewHeight + 6.0
-        self.attachButton.frame = CGRect(x: side + 12.0, y: row, width: 40.0, height: 40.0)
+        let targetBarHeight: CGFloat = self.targetChatPeer == nil ? 0.0 : 32.0
+        let row = previewHeight + targetBarHeight + 6.0
+        if self.targetChatPeer != nil {
+            self.targetChatBar.frame = CGRect(x: side + 12.0, y: previewHeight + 2.0, width: size.width - side * 2.0 - 24.0, height: 28.0)
+            self.targetChatClear.frame = CGRect(x: self.targetChatBar.bounds.width - 30.0, y: 0.0, width: 28.0, height: 28.0)
+            self.targetChatLabel.frame = CGRect(x: 10.0, y: 0.0, width: max(0.0, self.targetChatBar.bounds.width - 42.0), height: 28.0)
+        }
+        self.attachButton.frame = CGRect(x: side + 12.0, y: row, width: 36.0, height: 40.0)
+        self.targetChatButton.frame = CGRect(x: self.attachButton.frame.maxX, y: row, width: 34.0, height: 40.0)
         self.sendButton.frame = CGRect(x: size.width - side - 52.0, y: row, width: 40.0, height: 40.0)
-        self.micButton.frame = CGRect(x: self.sendButton.frame.minX - 40.0, y: row, width: 40.0, height: 40.0)
+        self.stopButton.frame = self.sendButton.frame
+        self.micButton.frame = CGRect(x: self.sendButton.frame.minX - 38.0, y: row, width: 38.0, height: 40.0)
         self.indicator.center = self.sendButton.center
-        self.field.frame = CGRect(x: self.attachButton.frame.maxX + 4.0, y: row + 2.0, width: max(0.0, self.micButton.frame.minX - self.attachButton.frame.maxX - 8.0), height: 36.0)
+        self.field.frame = CGRect(x: self.targetChatButton.frame.maxX + 4.0, y: row + 2.0, width: max(0.0, self.micButton.frame.minX - self.targetChatButton.frame.maxX - 8.0), height: 36.0)
         let capsuleFrame = CGRect(x: side + 8.0, y: row - 2.0, width: size.width - side * 2.0 - 16.0, height: 44.0)
         self.capsule.frame = capsuleFrame
         self.capsuleSize = capsuleFrame.size
@@ -2022,12 +2218,84 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
 
     private func setLoading(_ value: Bool) {
         self.loading = value
-        self.sendButton.isHidden = value
-        if value {
+        let streaming = self.activeChatStream != nil
+        self.stopButton.isHidden = !streaming
+        self.sendButton.isHidden = value || streaming
+        if value && !streaming {
             self.indicator.startAnimating()
         } else {
             self.indicator.stopAnimating()
         }
+    }
+
+    @objc private func stopStreamPressed() {
+        self.activeChatStream?.cancel()
+        self.activeChatStream = nil
+        self.activeChatStreamDisposable?.dispose()
+        self.activeChatStreamDisposable = nil
+        self.setLoading(false)
+    }
+
+    @objc private func clearTargetChatPressed() {
+        self.targetChatPeer = nil
+        self.targetChatBar.isHidden = true
+        self.targetChatButton.tintColor = self.presentationData.theme.list.itemSecondaryTextColor
+        self.relayout()
+    }
+
+    @objc private func pickTargetChatPressed() {
+        self.openPeerPicker(completion: { [weak self] peerId, title in
+            guard let self else {
+                return
+            }
+            self.targetChatPeer = (peerId, title)
+            self.targetChatLabel.text = i18n("Ayu.AIReplyInChat", self.locale) + ": " + title
+            self.targetChatBar.isHidden = false
+            self.targetChatButton.tintColor = self.presentationData.theme.list.itemAccentColor
+            self.relayout()
+        })
+    }
+
+    private func openPeerPicker(completion: @escaping (EnginePeer.Id, String) -> Void) {
+        let controller = self.context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(
+            context: self.context,
+            filter: [.onlyWriteable, .excludeDisabled, .excludeSecretChats],
+            hasChatListSelector: true,
+            hasContactSelector: true,
+            hasGlobalSearch: true,
+            title: i18n("Ayu.AISendToChat", self.locale),
+            attemptSelection: nil,
+            createNewGroup: nil
+        ))
+        controller.peerSelected = { [weak controller] peer, _ in
+            let title = peer.compactDisplayTitle
+            controller?.dismiss()
+            completion(peer.id, title)
+        }
+        controller.navigationItem.leftBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Cancel, style: .plain, target: controller, action: Selector(("cancelPressed")))
+        self.pushController(controller)
+    }
+
+    private func trackChatStream(_ stream: AyuGramAIStream) {
+        self.activeChatStream?.cancel()
+        self.activeChatStream = stream
+        self.setLoading(true)
+        self.activeChatStreamDisposable?.dispose()
+        self.activeChatStreamDisposable = (stream.status
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+            guard let self else {
+                return
+            }
+            switch state {
+            case .generating:
+                self.setLoading(true)
+            case .finished, .failed:
+                self.activeChatStream = nil
+                self.activeChatStreamDisposable?.dispose()
+                self.activeChatStreamDisposable = nil
+                self.setLoading(false)
+            }
+        })
     }
 
     private func setTyping(_ chat: AyuGramAssistantChat?) {
@@ -2154,6 +2422,12 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         UIView.animate(withDuration: 0.4, delay: 0.0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.0, options: [], animations: {
             self.sendButton.transform = .identity
         }, completion: nil)
+        if let target = self.targetChatPeer, attachment == nil, !text.isEmpty {
+            self.append(AyuGramAssistantMessage(outgoing: true, text: text, failed: false, meta: "→ " + target.title), to: chat)
+            let stream = ayuGramStreamAIReply(context: self.context, peerId: target.id, threadId: nil, replyTo: nil, prompt: text, system: nil)
+            self.trackChatStream(stream)
+            return
+        }
         self.append(AyuGramAssistantMessage(outgoing: true, text: text, failed: false, image: attachment?.0, imagePayload: attachment?.1), to: chat)
         self.setLoading(true)
         let started = Date()
@@ -2451,6 +2725,21 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
                 actions.append(UIAction(title: title, image: UIImage(systemName: "doc.on.doc"), handler: { _ in
                     UIPasteboard.general.string = text
                 }))
+                if !message.outgoing && !message.failed {
+                    let sendToChatTitle = i18n("Ayu.AISendToChat", self.locale)
+                    actions.append(UIAction(title: sendToChatTitle, image: UIImage(systemName: "paperplane"), handler: { [weak self] _ in
+                        guard let self else {
+                            return
+                        }
+                        self.openPeerPicker(completion: { [weak self] peerId, _ in
+                            guard let self else {
+                                return
+                            }
+                            let stream = ayuGramStreamTextToChat(context: self.context, peerId: peerId, threadId: nil, replyTo: nil, text: text)
+                            self.trackChatStream(stream)
+                        })
+                    }))
+                }
             }
             return UIMenu(title: "", children: actions)
         })
@@ -2513,7 +2802,11 @@ private final class AyuGramAssistantController: ViewController {
 
     override func loadDisplayNode() {
         let context = self.context
-        self.displayNode = AyuGramAssistantNode(presentationData: self.presentationData, presentNative: { controller in
+        self.displayNode = AyuGramAssistantNode(context: context, presentationData: self.presentationData, presentController: { [weak self] controller in
+            self?.present(controller, in: .window(.root))
+        }, pushController: { [weak self] controller in
+            (self?.navigationController as? NavigationController)?.pushViewController(controller)
+        }, presentNative: { controller in
             context.sharedContext.mainWindow?.presentNative(controller)
         }, titleUpdated: { [weak self] title in
             guard let self else {

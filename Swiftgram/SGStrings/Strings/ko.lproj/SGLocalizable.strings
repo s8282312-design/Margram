@@ -278,6 +278,7 @@
 "Ayu.ClearHistory" = "기록 지우기";
 "Ayu.EmptyHistory" = "아직 기록이 없습니다";
 "Ayu.SaveMedia" = "캐시된 미디어 저장";
+"Ayu.BackgroundDimming" = "배경 어둡게";
 "Ayu.BeforeEdit" = "수정 전";
 "Ayu.Deleted" = "삭제됨";
 "Ayu.ServerPresence" = "서버 상태: %@";
@@ -296,6 +297,9 @@
 "Ayu.HistoryInfo" = "선택한 채팅만 저장합니다. 캐시된 사진과 텍스트: 30일, 최대 200개. 비밀 및 사라지는 메시지는 제외됩니다.";
 "Ayu.ReadWarning" = "이 메시지까지 채팅의 읽음 확인을 보낼까요?";
 "Ayu.ViewWarning" = "조회 확인을 보내고 사라지는 미디어 타이머를 시작할까요?";
+
+"Ayu.RowOpacity" = "채팅 행 불투명도";
+"Ayu.MediaImportError" = "파일을 가져올 수 없습니다. 최대 100 MB.";
 "Ayu.SilentSending" = "소리 없이 보내기";
 "Ayu.SilentNever" = "안 함";
 "Ayu.SilentInGhost" = "고스트 모드에서";
@@ -362,6 +366,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "하단 동영상 컨트롤";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

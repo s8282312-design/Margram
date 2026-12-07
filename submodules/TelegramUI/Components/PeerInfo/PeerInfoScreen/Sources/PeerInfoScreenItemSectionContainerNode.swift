@@ -36,8 +36,51 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
         self.addSubnode(self.bottomSeparatorNode)
     }
     
+    private static var ayuCornerRadius: CGFloat {
+        return AyuLegacyUI.isEnabled ? 11.0 : 26.0
+    }
+
+    private func ayuApplyPlateCorners(itemNode: PeerInfoScreenItemNode, theme: PresentationTheme, isTop: Bool, isBottom: Bool, hasCorners: Bool) {
+        let active = self.ayuPlateColor != nil && hasCorners
+        var cornerImages: [UIImage] = []
+        for (top, bottom) in [(true, true), (true, false), (false, true)] {
+            for glass in [true, false] {
+                if let image = PresentationResourcesItemList.cornersImage(theme, top: top, bottom: bottom, glass: glass) {
+                    cornerImages.append(image)
+                }
+            }
+        }
+        for subnode in itemNode.subnodes ?? [] {
+            if let imageNode = subnode as? ASImageNode, let image = imageNode.image, cornerImages.contains(where: { $0 === image }) {
+                imageNode.isHidden = active
+            }
+        }
+        var maskedCorners: CACornerMask = []
+        if active && isTop {
+            maskedCorners.insert([.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        }
+        if active && isBottom {
+            maskedCorners.insert([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
+        if maskedCorners.isEmpty {
+            if itemNode.layer.cornerRadius != 0.0 {
+                itemNode.layer.cornerRadius = 0.0
+                itemNode.clipsToBounds = false
+            }
+        } else {
+            itemNode.layer.cornerRadius = PeerInfoScreenItemSectionContainerNode.ayuCornerRadius
+            itemNode.layer.cornerCurve = .continuous
+            itemNode.layer.maskedCorners = maskedCorners
+            itemNode.clipsToBounds = true
+        }
+    }
+
     func update(context: AccountContext, width: CGFloat, safeInsets: UIEdgeInsets, hasCorners: Bool, presentationData: PresentationData, items: [PeerInfoScreenItem], transition: ContainedViewLayoutTransition) -> CGFloat {
         self.backgroundNode.backgroundColor = self.ayuPlateColor ?? presentationData.theme.list.itemBlocksBackgroundColor
+        let ayuRadius: CGFloat = (self.ayuPlateColor != nil && hasCorners) ? PeerInfoScreenItemSectionContainerNode.ayuCornerRadius : 0.0
+        if self.backgroundNode.cornerRadius != ayuRadius {
+            self.backgroundNode.cornerRadius = ayuRadius
+        }
         self.topSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         self.bottomSeparatorNode.backgroundColor = presentationData.theme.list.itemBlocksSeparatorColor
         
@@ -89,6 +132,7 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
             }
             
             let itemHeight = itemNode.update(context: context, width: width, safeInsets: safeInsets, presentationData: presentationData, item: item, topItem: topItem, bottomItem: bottomItem, hasCorners: hasCorners, transition: itemTransition)
+            self.ayuApplyPlateCorners(itemNode: itemNode, theme: presentationData.theme, isTop: topItem == nil && !(item is PeerInfoScreenHeaderItem) && !(item is PeerInfoScreenCommentItem), isBottom: bottomItem == nil && !(item is PeerInfoScreenHeaderItem) && !(item is PeerInfoScreenCommentItem), hasCorners: hasCorners)
             let itemFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: width, height: itemHeight))
             itemTransition.updateFrame(node: itemNode, frame: itemFrame)
             if wasAdded {

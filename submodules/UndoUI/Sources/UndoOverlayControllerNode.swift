@@ -322,7 +322,7 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
                 if let title {
                     self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white)
                 }
-                self.textNode.attributedText = attributedText
+                self.textNode.attributedText = undoOverlayTextWithGramIcon(attributedText)
                 if let cancel {
                     displayUndo = true
                     undoText = cancel
@@ -1563,18 +1563,24 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
         
         self.undoButtonTextNode = ImmediateTextNode()
         self.undoButtonTextNode.displaysAsynchronously = false
-        self.undoButtonTextNode.attributedText = NSAttributedString(string: undoText, font: Font.regular(17.0), textColor: undoTextColor)
+        if AyuAndroidUI.isEnabled {
+            self.undoButtonTextNode.attributedText = NSAttributedString(string: undoText.uppercased(), font: Font.semibold(14.0), textColor: presentationData.theme.list.itemAccentColor)
+        } else {
+            self.undoButtonTextNode.attributedText = NSAttributedString(string: undoText, font: Font.regular(17.0), textColor: undoTextColor)
+        }
         
         self.undoButtonNode = HighlightTrackingButtonNode()
         
         self.panelNode = ASDisplayNode()
-        if presentationData.theme.overallDarkAppearance && !(self.appearance?.isBlurred == true) {
+        if AyuAndroidUI.isEnabled {
+            self.panelNode.backgroundColor = UIColor(rgb: 0x323232)
+        } else if presentationData.theme.overallDarkAppearance && !(self.appearance?.isBlurred == true) {
             self.panelNode.backgroundColor = presentationData.theme.rootController.tabBar.backgroundColor
         } else {
             self.panelNode.backgroundColor = .clear
         }
         self.panelNode.clipsToBounds = true
-        self.panelNode.cornerRadius = AyuLegacyUI.isEnabled ? 14.0 : 25.0
+        self.panelNode.cornerRadius = AyuAndroidUI.isEnabled ? 4.0 : (AyuLegacyUI.isEnabled ? 14.0 : 25.0)
 
         self.panelWrapperNode = ASDisplayNode()
         
@@ -1702,6 +1708,9 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
         }
         
         self.panelNode.view.addSubview(self.effectView)
+        if AyuAndroidUI.isEnabled {
+            self.effectView.isHidden = true
+        }
         
         if self.additionalView != nil {
             self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
@@ -1863,7 +1872,7 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
             if let title {
                 self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(14.0), textColor: .white)
             }
-            self.textNode.attributedText = attributedText
+            self.textNode.attributedText = undoOverlayTextWithGramIcon(attributedText)
         case let .starsSent(_, title, textItems, _):
             self.animatedTextItems = textItems
         
@@ -1934,7 +1943,7 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
         let rightInset: CGFloat = 16.0
         var contentHeight: CGFloat = 20.0
         
-        let margin: CGFloat = self.appearance?.sideInset ?? 12.0
+        let margin: CGFloat = AyuAndroidUI.isEnabled ? 8.0 : (self.appearance?.sideInset ?? 12.0)
         
         let buttonTextSize = self.undoButtonTextNode.updateLayout(CGSize(width: 200.0, height: .greatestFiniteMagnitude))
         let horizontalLayout = undoOverlayHorizontalLayout(width: layout.size.width, safeInsets: layout.safeInsets, intrinsicInsets: layout.insets(options: []), metrics: layout.metrics, margin: margin, leadingInset: leftInset, trailingInset: rightInset, buttonWidth: self.undoButtonNode.supernode != nil ? buttonTextSize.width : nil, isNarrow: self.appearance?.isNarrow == true)
@@ -2276,4 +2285,33 @@ final class UndoOverlayControllerNode: ViewControllerTracingNode {
         }
         return result
     }
+}
+
+/// The Gram icon for a toast's text: the gem in the blue the inline Gram emoji has, with its highlight filled white.
+/// The one-layer icons have a hole for the highlight, which shows the toast's dark background through.
+private func undoOverlayGramIcon() -> UIImage? {
+    guard let gem = generateTintedImage(image: UIImage(bundleImageName: "Wallet/TransactionGram"), color: UIColor(rgb: 0x30a1f5)), let highlight = generateTintedImage(image: UIImage(bundleImageName: "Wallet/TransactionGramHighlight"), color: .white) else {
+        return nil
+    }
+    return generateImage(CGSize(width: 14.0, height: 14.0), rotatedContext: { size, context in
+        let bounds = CGRect(origin: .zero, size: size)
+        context.clear(bounds)
+        UIGraphicsPushContext(context)
+        gem.draw(in: bounds)
+        highlight.draw(in: bounds)
+        UIGraphicsPopContext()
+    })
+}
+
+/// The text with `UndoOverlayContent.gramIconPlaceholder` drawn as the Gram icon.
+private func undoOverlayTextWithGramIcon(_ text: NSAttributedString) -> NSAttributedString {
+    guard let range = text.string.range(of: UndoOverlayContent.gramIconPlaceholder), let icon = undoOverlayGramIcon() else {
+        return text
+    }
+    let result = NSMutableAttributedString(attributedString: text)
+    let nsRange = NSRange(range, in: text.string)
+    // `.alwaysOriginal`: the text node draws any other attachment in the text's colour, white here.
+    result.addAttribute(.attachment, value: icon.withRenderingMode(.alwaysOriginal), range: nsRange)
+    result.addAttribute(.baselineOffset, value: 1.0, range: nsRange)
+    return result
 }

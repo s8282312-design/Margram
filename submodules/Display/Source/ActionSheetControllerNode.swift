@@ -22,6 +22,7 @@ final class ActionSheetControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private let bottomDimView: UIView
     
     private let itemGroupsContainerNode: ActionSheetItemGroupsContainerNode
+    private let ayuHandleView: UIView?
     
     private let scrollNode: ASScrollNode
     private let scrollView: UIScrollView
@@ -61,6 +62,15 @@ final class ActionSheetControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
         self.itemGroupsContainerNode = ActionSheetItemGroupsContainerNode(theme: self.theme)
         self.itemGroupsContainerNode.isUserInteractionEnabled = false
+        if AyuAndroidUI.isEnabled {
+            let handle = UIView()
+            handle.backgroundColor = UIColor(white: 0.5, alpha: 0.4)
+            handle.layer.cornerRadius = 2.0
+            handle.isUserInteractionEnabled = false
+            self.ayuHandleView = handle
+        } else {
+            self.ayuHandleView = nil
+        }
         
         super.init()
                 
@@ -78,6 +88,12 @@ final class ActionSheetControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.dismissTapView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.dimNodeTap(_:))))
         
         self.scrollNode.addSubnode(self.itemGroupsContainerNode)
+        if let handle = self.ayuHandleView {
+            self.itemGroupsContainerNode.clipsToBounds = true
+            self.itemGroupsContainerNode.layer.cornerRadius = 16.0
+            self.itemGroupsContainerNode.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            self.scrollView.addSubview(handle)
+        }
         
         self.updateTheme()
         
@@ -132,17 +148,24 @@ final class ActionSheetControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.scrollView.frame = CGRect(origin: CGPoint(), size: layout.size)
         self.dismissTapView.frame = CGRect(origin: CGPoint(), size: layout.size)
                 
-        let itemGroupsContainerSize = self.itemGroupsContainerNode.updateLayout(constrainedSize: CGSize(width: layout.size.width - containerInsets.left - containerInsets.right - insets.left - insets.right, height: layout.size.height - containerInsets.top - containerInsets.bottom - insets.top - insets.bottom), transition: transition)
+        let effectiveInsets = AyuAndroidUI.isEnabled ? UIEdgeInsets(top: 10.0, left: 0.0, bottom: 0.0, right: 0.0) : containerInsets
+        let itemGroupsContainerSize = self.itemGroupsContainerNode.updateLayout(constrainedSize: CGSize(width: layout.size.width - effectiveInsets.left - effectiveInsets.right - insets.left - insets.right, height: layout.size.height - effectiveInsets.top - effectiveInsets.bottom - insets.top - insets.bottom), transition: transition)
         
         if self.allowInputInset, let inputHeight = layout.inputHeight, inputHeight > 0.0, self.itemGroupsContainerNode.groupNodes.count > 1, let lastGroupHeight = self.itemGroupsContainerNode.groupNodes.last?.frame.height {
-            insets.bottom -= lastGroupHeight + containerInsets.bottom
+            insets.bottom -= lastGroupHeight + effectiveInsets.bottom
         }
         
         var transition = transition
         if !self.allowInputInset {
             transition = .immediate
         }
-        transition.updateFrame(node: self.itemGroupsContainerNode, frame: CGRect(origin: CGPoint(x: insets.left + containerInsets.left, y: layout.size.height - insets.bottom - containerInsets.bottom - itemGroupsContainerSize.height), size: itemGroupsContainerSize))
+        let containerFrame = CGRect(origin: CGPoint(x: insets.left + effectiveInsets.left, y: layout.size.height - insets.bottom - effectiveInsets.bottom - itemGroupsContainerSize.height), size: itemGroupsContainerSize)
+        transition.updateFrame(node: self.itemGroupsContainerNode, frame: containerFrame)
+        if let handle = self.ayuHandleView {
+            let handleFrame = CGRect(x: floor(containerFrame.minX + (containerFrame.width - 32.0) * 0.5), y: containerFrame.minY + 6.0, width: 32.0, height: 4.0)
+            transition.updateFrame(view: handle, frame: handleFrame)
+            self.scrollView.bringSubviewToFront(handle)
+        }
         
         self.updateScrollDimViews(size: layout.size, insets: insets, transition: transition)
     }

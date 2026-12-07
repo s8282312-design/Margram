@@ -204,13 +204,11 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
                 sticker = .single(customStickerFile)
             } else if AyuGramSettings.shared.extra.disableGreetingSticker {
                 sticker = .single(nil)
-            } else if let preloadedSticker = interfaceState.greetingData?.sticker {
-                sticker = preloadedSticker
             } else {
-                sticker = self.context.engine.stickers.randomGreetingSticker()
+                sticker = chatEmptyNodeGreetingSticker(preloaded: interfaceState.greetingData?.sticker, random: self.context.engine.stickers.randomGreetingSticker()
                 |> map { item -> TelegramMediaFile? in
                     return item?.file
-                }
+                })
             }
             
             if !isFirstTime, case let .emptyChat(emptyChat) = subject, case .customGreeting = emptyChat {

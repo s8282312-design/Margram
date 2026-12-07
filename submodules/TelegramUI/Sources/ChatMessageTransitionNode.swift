@@ -21,6 +21,9 @@ import ChatEmptyNode
 import ChatMediaInputStickerGridItem
 import AccountContext
 import ChatInputAccessoryPanel
+import TelegramPresentationData
+import ChatMessageItemView
+import AyuGramEffects
 
 /// The eased progress `animation` will be at when the frame this runloop turn is composing hits the
 /// screen — 0.0 for one that has not started yet.
@@ -234,13 +237,16 @@ private func convertRenderedSourceRect(_ rect: CGRect, from sourceView: UIView, 
     guard let toWindow = toView.window else {
         return sourceView.convertAcrossWindows(rect, to: toView)
     }
-    let windowRect: CGRect
-    if sourceView.window === toWindow, let presentationLayer = sourceView.layer.presentation() {
-        windowRect = presentationLayer.convert(rect, to: nil)
+    return convertAnimatingSourceRectFromWindow(renderedSourceRect(rect, from: sourceView, in: toWindow), toView: toView)
+}
+
+/// `rect` of `sourceView` as it renders now, in `window`'s coordinates (see `convertRenderedSourceRect`).
+private func renderedSourceRect(_ rect: CGRect, from sourceView: UIView, in window: UIWindow) -> CGRect {
+    if sourceView.window === window, let presentationLayer = sourceView.layer.presentation() {
+        return presentationLayer.convert(rect, to: nil)
     } else {
-        windowRect = sourceView.convertAcrossWindows(rect, to: toWindow)
+        return sourceView.convertAcrossWindows(rect, to: window)
     }
-    return convertAnimatingSourceRectFromWindow(windowRect, toView: toView)
 }
 
 private final class OverlayTransitionContainerNode: ViewControllerTracingNode {
@@ -318,6 +324,25 @@ private final class OverlayTransitionContainerController: ViewController, Standa
     }
 }
 
+private func ayuGramSendEffectColors(itemNode: ChatMessageItemNodeProtocol) -> (bubble: UIColor, accent: UIColor) {
+    let theme: PresentationTheme?
+    if let itemNode = itemNode as? ChatMessageBubbleItemNode {
+        theme = itemNode.item?.presentationData.theme.theme
+    } else if let itemNode = itemNode as? ChatMessageAnimatedStickerItemNode {
+        theme = itemNode.item?.presentationData.theme.theme
+    } else if let itemNode = itemNode as? ChatMessageStickerItemNode {
+        theme = itemNode.item?.presentationData.theme.theme
+    } else {
+        theme = nil
+    }
+    guard let theme else {
+        return (UIColor(rgb: 0x5ac8fa), .white)
+    }
+    let outgoing = theme.chat.message.outgoing
+    let bubble = outgoing.bubble.withWallpaper.fill.first ?? outgoing.accentControlColor
+    return (bubble, outgoing.accentControlColor)
+}
+
 private func chatMessageTransitionAnimationDuration(_ duration: Double) -> Double {
     #if DEBUG && false
     return 3.0
@@ -342,6 +367,9 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         public let verticalListCurve: ListViewAnimationCurve
         /// Whether a text message squashes to `scaleDipScale` and springs back on its way up.
         public let textScaleDip: Bool
+        public var textScaleDipScale: CGFloat = ChatMessageTransitionNodeImpl.scaleDipScale
+        public var textScaleDownCurve: ContainedViewLayoutTransitionCurve = ChatMessageTransitionNodeImpl.scaleDownAnimationCurve
+        public var textScaleUpCurve: ContainedViewLayoutTransitionCurve = ChatMessageTransitionNodeImpl.scaleUpAnimationCurve
 
         public static let bezier: AnimationParameters = {
             let duration = chatMessageTransitionAnimationDuration(0.3)
@@ -367,6 +395,21 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                 horizontalCurve: ChatMessageTransitionNodeImpl.horizontalSpring.curve,
                 verticalListCurve: ChatMessageTransitionNodeImpl.verticalSpring.listCurve(duration: duration),
                 textScaleDip: true
+            )
+        }()
+
+        public static let ayuGramSpring: AnimationParameters = {
+            let duration = chatMessageTransitionAnimationDuration(0.6)
+            let verticalSpring = SpringParameters(stiffness: 320.0, damping: 21.0)
+            return AnimationParameters(
+                duration: duration,
+                textHorizontalDuration: duration * 0.5,
+                verticalCurve: verticalSpring.curve,
+                horizontalCurve: ChatMessageTransitionNodeImpl.horizontalSpring.curve,
+                verticalListCurve: verticalSpring.listCurve(duration: duration),
+                textScaleDip: true,
+                textScaleDipScale: 0.88,
+                textScaleUpCurve: SpringParameters(stiffness: 420.0, damping: 15.0).curve
             )
         }()
     }
@@ -638,6 +681,10 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         private let containerNode: ASDisplayNode
         private let clippingNode: ASDisplayNode
         private var portalTargetView: PortalView?
+        private let portalClippingView: UIView
+        private var overlayPortalView: PortalView?
+        private var overlayPortalClippingView: UIView?
+        private var clippingTopInScreenSpace: CGFloat = 0.0
 
         weak var overlayController: OverlayTransitionContainerController?
 
@@ -652,6 +699,10 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
             self.clippingNode = ASDisplayNode()
             self.clippingNode.clipsToBounds = false
+
+            self.portalClippingView = UIView()
+            self.portalClippingView.clipsToBounds = true
+            self.portalClippingView.isUserInteractionEnabled = false
 
             self.scrollingContainer = ASDisplayNode()
             self.containerNode = ASDisplayNode()
@@ -670,12 +721,16 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             if let portalTargetView = PortalView(matchPosition: true) {
                 self.portalTargetView = portalTargetView
                 self.portalSourceView.addPortal(view: portalTargetView)
-                overlayContainerNode.view.addSubview(portalTargetView.view)
+                self.portalClippingView.addSubview(portalTargetView.view)
+                overlayContainerNode.view.addSubview(self.portalClippingView)
             }
         }
 
         deinit {
             self.contextSourceNode.addSubnode(self.contextSourceNode.contentNode)
+            // The transition node that holds a media flight can go mid-flight (an in-place topic switch), without the
+            // flight ending; its overlay must not stay.
+            self.overlayController?.dismiss()
         }
 
         func updateLayout(size: CGSize) {
@@ -688,8 +743,12 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                 portalTargetView.view.layer.allowsGroupOpacity = true
                 portalTargetView.view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14, delay: 0.14)
                 
-                self.portalSourceView.layer.allowsGroupOpacity = true
-                self.portalSourceView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
+                // Media and round videos fade in above everything instead (below): under the panels' glass the message
+                // is shown from the first frame, as the portal above the input panel shows it.
+                if self.overlayController == nil {
+                    self.portalSourceView.layer.allowsGroupOpacity = true
+                    self.portalSourceView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
+                }
             }
             
             let verticalDuration: Double = self.parameters.duration
@@ -703,6 +762,34 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             let clippingOffset = updatedContentAreaInScreenSpace.minY - self.clippingNode.frame.minY
             self.clippingNode.frame = CGRect(origin: CGPoint(x: 0.0, y: updatedContentAreaInScreenSpace.minY), size: CGSize(width: updatedContentAreaInScreenSpace.size.width, height: self.clippingNode.bounds.height))
             self.clippingNode.bounds = CGRect(origin: CGPoint(x: 0.0, y: clippingOffset), size: self.clippingNode.bounds.size)
+
+            // The flying message is under the navigation bar and the panels below it: it flies inside its item node
+            // (text, stickers, voice) or among the chat's history (media, round videos). What shows it above them is
+            // clipped at the content area's top, its bottom left free: the portal above the input panel at the start,
+            // and for media and round videos the one in the global overlay, above the screen they are sent from.
+            // Above the line the message stays visible under the panels' glass, as it is once it lands.
+            self.clippingTopInScreenSpace = updatedContentAreaInScreenSpace.minY
+            let portalClippingRect = CGRect(origin: CGPoint(x: 0.0, y: updatedContentAreaInScreenSpace.minY), size: CGSize(width: updatedContentAreaInScreenSpace.size.width, height: self.clippingNode.bounds.height))
+            if let portalClippingSuperview = self.portalClippingView.superview {
+                self.portalClippingView.frame = portalClippingSuperview.convert(portalClippingRect, from: nil)
+            }
+            if let overlayController = self.overlayController, let overlayPortalView = PortalView(matchPosition: true) {
+                // A portal renders nothing of a source drawn above it, so the message is in the chat and this is its
+                // copy above everything, not the other way round.
+                let overlayPortalClippingView = UIView()
+                overlayPortalClippingView.clipsToBounds = true
+                overlayPortalClippingView.isUserInteractionEnabled = false
+                overlayPortalClippingView.addSubview(overlayPortalView.view)
+                overlayController.displayNode.view.addSubview(overlayPortalClippingView)
+                overlayPortalClippingView.frame = overlayController.displayNode.view.convert(portalClippingRect, from: nil)
+                self.overlayPortalView = overlayPortalView
+                self.overlayPortalClippingView = overlayPortalClippingView
+                self.portalSourceView.addPortal(view: overlayPortalView)
+
+                // As the message did when it flew in the overlay itself (a portal does not follow its source's alpha).
+                overlayPortalClippingView.layer.allowsGroupOpacity = true
+                overlayPortalClippingView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
+            }
 
             switch self.source {
             case let .textInput(initialTextInput, replyPanel):
@@ -729,6 +816,8 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
                 let sourceRect = convertAnimatingSourceRectFromWindow(initialTextInput.sourceRect, toView: self.view)
                 let sourceBackgroundAbsoluteRect = initialTextInput.backgroundView.frame.offsetBy(dx: sourceRect.minX, dy: sourceRect.minY)
+                // `sourceRect` is in window space, and the background is laid out in it.
+                self.animateClipping(fromSourceMinY: self.sourceMinYInScreenSpace(initialTextInput.backgroundView.frame.minY + initialTextInput.sourceRect.minY, replyPanel: replyPanel), duration: verticalDuration, curve: self.parameters.verticalCurve)
                 let sourceAbsoluteRect = CGRect(origin: CGPoint(x: sourceBackgroundAbsoluteRect.minX, y: sourceBackgroundAbsoluteRect.maxY - self.contextSourceNode.contentRect.height), size: self.contextSourceNode.contentRect.size)
 
                 let textInput = ChatMessageTransitionNodeImpl.Source.TextInput(backgroundView: initialTextInput.backgroundView, contentView: initialTextInput.contentView, sourceRect: sourceRect, scrollOffset: initialTextInput.scrollOffset)
@@ -799,11 +888,11 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                     let isLeftAligned = targetAbsoluteRect.midX < self.itemNode.bounds.width * 0.5
                     let scaleAnchor = CGPoint(x: contentRect.minX + (isLeftAligned ? 0.0 : contentRect.width), y: contentRect.maxY)
                     let scaleCenter = CGPoint(x: contentRect.width * 0.5, y: contentRect.height * 0.5)
-                    let scaleDip = 1.0 - ChatMessageTransitionNodeImpl.scaleDipScale
+                    let scaleDip = 1.0 - self.parameters.textScaleDipScale
                     let scaleDownDuration = verticalDuration * ChatMessageTransitionNodeImpl.scaleDipFraction
                     let scaleUpDuration = verticalDuration - scaleDownDuration
-                    let scaleDownCurve = ChatMessageTransitionNodeImpl.scaleDownAnimationCurve
-                    let scaleUpCurve = ChatMessageTransitionNodeImpl.scaleUpAnimationCurve
+                    let scaleDownCurve = self.parameters.textScaleDownCurve
+                    let scaleUpCurve = self.parameters.textScaleUpCurve
                     let anchorCompensation = CGPoint(x: (scaleAnchor.x - scaleCenter.x) * scaleDip, y: (scaleAnchor.y - scaleCenter.y) * scaleDip)
                     // All four animations keep their final values (`removeOnCompletion: false`) and are removed
                     // together once the last one completes. If Core Animation removed one phase on its own, the other
@@ -822,6 +911,25 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                             containerLayer.removeAnimation(forKey: key)
                         }
                     }, key: scaleAnimationKeys[3])
+                }
+
+                let ayuGramSendStyle = AyuGramSendAnimation.currentStyle
+                if ayuGramSendStyle == .sparkles || ayuGramSendStyle == .warp {
+                    let hostLayer = self.itemNode.layer
+                    let flight = AyuGramSendFlight(
+                        targetFrame: self.view.layer.convert(targetAbsoluteRect, to: hostLayer),
+                        startOffset: CGPoint(x: sourceAbsoluteRect.minX - targetAbsoluteRect.minX, y: sourceAbsoluteRect.maxY - targetAbsoluteRect.maxY),
+                        verticalDuration: verticalDuration,
+                        verticalCurve: verticalCurve,
+                        horizontalDuration: textHorizontalDuration,
+                        horizontalCurve: horizontalCurve
+                    )
+                    let colors = ayuGramSendEffectColors(itemNode: self.itemNode)
+                    if ayuGramSendStyle == .warp {
+                        AyuGramSendAnimation.addWarp(bubbleLayer: self.containerNode.layer, bubbleRect: self.contextSourceNode.contentRect, hostLayer: hostLayer, flight: flight, color: colors.bubble, accentColor: colors.accent)
+                    } else {
+                        AyuGramSendAnimation.addSparkles(hostLayer: hostLayer, flight: flight, color: colors.bubble, accentColor: colors.accent)
+                    }
                 }
 
 
@@ -918,6 +1026,21 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                 case let .emptyPanel(sourceItemNode):
                     stickerSource = Sticker(imageNode: sourceItemNode.stickerNode.imageNode, animationNode: sourceItemNode.stickerNode.animationNode, placeholderNode: nil, imageLayer: nil, relativeSourceRect: sourceItemNode.stickerNode.imageNode.frame)
                     sourceAbsoluteRect = convertRenderedSourceRect(sourceItemNode.stickerNode.imageNode.frame, from: sourceItemNode.stickerNode.view, toAnimatingView: self.view)
+                }
+
+                if let window = self.view.window {
+                    let sourceWindowRect: CGRect
+                    switch stickerMediaInput {
+                    case let .inputPanel(sourceItemNode):
+                        sourceWindowRect = renderedSourceRect(sourceItemNode.imageNode.frame, from: sourceItemNode.view, in: window)
+                    case let .mediaPanel(sourceItemNode):
+                        sourceWindowRect = renderedSourceRect(sourceItemNode.imageNode.frame, from: sourceItemNode.view, in: window)
+                    case let .universal(sourceContainerView, sourceRect, _):
+                        sourceWindowRect = renderedSourceRect(sourceRect, from: sourceContainerView, in: window)
+                    case let .emptyPanel(sourceItemNode):
+                        sourceWindowRect = renderedSourceRect(sourceItemNode.stickerNode.imageNode.frame, from: sourceItemNode.stickerNode.view, in: window)
+                    }
+                    self.animateClipping(fromSourceMinY: self.sourceMinYInScreenSpace(sourceWindowRect.minY, replyPanel: replyPanel), duration: verticalDuration, curve: self.parameters.verticalCurve)
                 }
 
                 let targetAbsoluteRect = self.contextSourceNode.view.convertAcrossWindows(self.contextSourceNode.contentRect, to: self.view)
@@ -1067,6 +1190,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                     self.containerNode.addSubnode(self.contextSourceNode.contentNode)
 
                     let sourceAbsoluteRect = videoMessage.view.frame
+                    self.animateClipping(fromSourceMinY: sourceAbsoluteRect.minY, duration: horizontalDuration, curve: self.parameters.horizontalCurve)
                     let targetAbsoluteRect = self.contextSourceNode.view.convertAcrossWindows(self.contextSourceNode.contentRect, to: self.view)
 
                     videoMessage.view.frame = videoMessage.view.frame.offsetBy(dx: targetAbsoluteRect.midX - sourceAbsoluteRect.midX, dy: targetAbsoluteRect.midY - sourceAbsoluteRect.midY)
@@ -1228,7 +1352,50 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             }
         }
 
+        /// The top of what the message flies from, in window space: `sourceMinY` (the input field's background, the
+        /// sticker), or the reply panel above it while it is shown, which flies into the bubble too.
+        private func sourceMinYInScreenSpace(_ sourceMinY: CGFloat, replyPanel: ChatInputAccessoryPanelView?) -> CGFloat {
+            guard let replyPanel, replyPanel.transitionData != nil, let replyPanelParentView = replyPanel.superview, let window = self.view.window else {
+                return sourceMinY
+            }
+            let replyPanelFrame = replyPanel.storedFrameBeforeDismissed ?? replyPanelParentView.convertAcrossWindows(replyPanel.frame, to: window)
+            return min(sourceMinY, replyPanelFrame.minY)
+        }
+
+        /// A source above the clipping line is drawn over the header panels where the message takes off: a tall input
+        /// field under two or more panels, a sticker high in the expanded sticker panel, a round video's camera. The
+        /// clipping edge then starts at the source's top and moves down to the line on the curve the message moves down
+        /// on, so the first frame is not cut flat and the message is under the panels by the time it lands. A portal is
+        /// placed by its source (`matchPosition`), not by its clipping view, so moving the view moves only the edge; its
+        /// bounds origin moves with its frame so that its own coordinates stay put as well. Not for media, which starts
+        /// at the line: the media editor has closed by the time its preview takes off.
+        ///
+        /// `sourceMinY` is in window space, taken from the source itself: a rect inside the item node is where the
+        /// message renders while the list scrolls, which model geometry cannot convert back to the screen.
+        private func animateClipping(fromSourceMinY sourceMinY: CGFloat, duration: Double, curve: ContainedViewLayoutTransitionCurve) {
+            let offset = sourceMinY - self.clippingTopInScreenSpace
+            if offset >= 0.0 {
+                return
+            }
+            var layers: [CALayer] = [self.portalClippingView.layer]
+            if let overlayPortalClippingView = self.overlayPortalClippingView {
+                layers.append(overlayPortalClippingView.layer)
+            }
+            for layer in layers {
+                layer.animatePosition(from: CGPoint(x: 0.0, y: offset), to: CGPoint(), duration: duration, timingFunction: curve.timingFunction, mediaTimingFunction: curve.mediaTimingFunction, additive: true)
+                layer.animateBoundsOriginYAdditive(from: offset, to: 0.0, duration: duration, timingFunction: curve.timingFunction, mediaTimingFunction: curve.mediaTimingFunction)
+            }
+        }
+
         private func endAnimation() {
+            self.portalClippingView.removeFromSuperview()
+            if let overlayPortalView = self.overlayPortalView {
+                self.overlayPortalView = nil
+                self.portalSourceView.removePortal(view: overlayPortalView)
+            }
+            self.overlayPortalClippingView?.removeFromSuperview()
+            self.overlayPortalClippingView = nil
+
             self.contextSourceNode.isExtractedToContextPreview = false
             self.contextSourceNode.isExtractedToContextPreviewUpdated?(false)
             
@@ -1321,6 +1488,12 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
     private let onTransitionEvent: (ContainedViewLayoutTransition) -> Void
     /// Timing of every send transition in this chat, and of the history scroll that accompanies it.
     let animationParameters: AnimationParameters
+    var currentAnimationParameters: AnimationParameters {
+        if case .spring = AyuGramSendAnimation.currentStyle {
+            return .ayuGramSpring
+        }
+        return self.animationParameters
+    }
 
     private var currentPendingItems: [Int64: (Source, () -> Void)] = [:]
 
@@ -1428,18 +1601,24 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         }
 
         if let contextSourceNode = contextSourceNode {
-            let animatingItemNode = AnimatingItemNode(itemNode: itemNode, contextSourceNode: contextSourceNode, source: source, parameters: self.animationParameters, overlayContainerNode: self.overlayContainerNode, getContentAreaInScreenSpace: self.getContentAreaInScreenSpace)
+            let animatingItemNode = AnimatingItemNode(itemNode: itemNode, contextSourceNode: contextSourceNode, source: source, parameters: self.currentAnimationParameters, overlayContainerNode: self.overlayContainerNode, getContentAreaInScreenSpace: self.getContentAreaInScreenSpace)
             animatingItemNode.updateLayout(size: self.bounds.size)
             
             self.animatingItemNodes.append(animatingItemNode)
             switch source {
             // Voice messages animate inside the chat, as text does: the blob flies itself, above it.
             case .videoMessage, .mediaInput, .groupedMediaInput:
+                // Among the chat's history, under the navigation bar and the panels below it, in window coordinates (the
+                // sources' frames are in them); the overlay shows it above everything, the screen it is sent from too.
                 let overlayController = OverlayTransitionContainerController()
-                overlayController.displayNode.addSubnode(animatingItemNode)
                 animatingItemNode.overlayController = overlayController
+                self.addSubnode(animatingItemNode)
+                if let window = self.view.window {
+                    animatingItemNode.frame = self.view.convert(window.bounds, from: nil)
+                } else {
+                    animatingItemNode.frame = self.bounds
+                }
                 self.listNode.context.sharedContext.mainWindow?.presentInGlobalOverlay(overlayController)
-                animatingItemNode.frame = self.bounds
             default:
                 animatingItemNode.frame = CGRect()
                 itemNode.addSubnode(animatingItemNode)
@@ -1465,7 +1644,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
             animatingItemNode.beginAnimation()
 
-            self.onTransitionEvent(.animated(duration: self.animationParameters.duration, curve: self.animationParameters.verticalCurve))
+            self.onTransitionEvent(.animated(duration: self.currentAnimationParameters.duration, curve: self.currentAnimationParameters.verticalCurve))
         }
     }
 

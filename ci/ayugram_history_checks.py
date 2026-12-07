@@ -164,10 +164,18 @@ def check_push_relay(source: Path):
 
 def check_deferred_reads(source: Path):
     core = source / 'submodules/TelegramCore/Sources'
-    earliest = (core / 'TelegramEngine/Messages/EarliestUnseenPersonalMentionMessage.swift').read_text()
-    # Clearing a stale counter must never mark every mention in the chat read on the server.
-    assert 'addSynchronizeMarkAllUnseenPersonalMessagesOperation' not in earliest
-    assert earliest.count('ayuEarliestUnseenWithRefetch(account: account') == 2 and 'case .refetch' in earliest
+    counters = (core / 'State/MessageCounterExecutors.swift').read_text()
+    read_all = counters.split('func messageCounterReadAllRequest(', 1)[1].split('\n}\n', 1)[0]
+    assert read_all.index('AyuGramSettings.shared.snapshot.suppressRead') < read_all.index('network.request('), 'Read-alls are never sent with receipts hidden'
+    threads = (core / 'State/PendingThreadReads.swift').read_text()
+    pending = threads.split('func addPendingThreadRead(', 1)[1].split('\n}\n', 1)[0]
+    assert 'AyuGramSettings.shared.snapshot.suppressRead' in pending, 'Thread reads are never queued with receipts hidden'
+    switch = (core / 'State/LeanSyncCoreSwitch.swift').read_text()
+    resolve = switch.split('func resolveUseLeanSyncCore(', 1)[1].split('\n}\n', 1)[0]
+    assert resolve.strip().endswith('return false'), 'The read state stays on the path the ghost mode guards'
+    written = (core / 'State/ServerReadStateWrite.swift').read_text()
+    reset = written.split('func resetIncomingReadStates(transaction: Transaction,', 1)[1].split('\n}\n', 1)[0]
+    assert 'setNeedsIncomingReadStatePush' not in reset, 'A local read mark ahead of the server is never pushed'
     actions = (core / 'State/ManagedConsumePersonalMessagesActions.swift').read_text()
     assert 'ayuDeferReactionRead(transaction: transaction, id: id)' in actions and 'ayuDeferMentionRead(transaction: transaction, id: id)' in actions
     receipts = (core / 'TelegramEngine/Messages/AyuGramManualReceipts.swift').read_text()
@@ -279,6 +287,9 @@ print("History migration, direction/unread flags, path containment, record cap, 
         sdk_badge = output / 'BadgeCompatibility.swift'
         sdk_badge.write_text(badge.read_text().replace('import SGSimpleSettings\n', ''))
         badge_inputs = [icon_settings, sdk_badge, source / 'Swiftgram/SGSimpleSettings/Sources/AyuGramClientBadges.swift']
+        personalization = source / 'Swiftgram/SGSimpleSettings/Sources/AyuGramPersonalization.swift'
+        if personalization.exists():
+            badge_inputs.append(personalization)
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-warnings-as-errors', '-target', 'arm64-apple-ios13.0', '-sdk', sdk, '-typecheck', *badge_inputs], check=True)
     print('Badge artwork typechecked against the native iOS 13 SDK')
     owner_badge = output / 'OwnerBadgeCompatibility.swift'

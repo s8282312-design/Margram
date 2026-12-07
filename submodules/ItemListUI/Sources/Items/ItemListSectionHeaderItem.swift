@@ -177,10 +177,10 @@ public class ItemListSectionHeaderItemNode: ListViewItemNode, ItemListItemNode {
         let previousItem = self.item
         
         return { [weak self] item, params, neighbors in
-            let leftInset: CGFloat = 15.0 + params.leftInset
-            let rightInset: CGFloat = 15.0 + params.rightInset
+            let leftInset: CGFloat = (AyuAndroidUI.isEnabled ? 20.0 : 15.0) + params.leftInset
+            let rightInset: CGFloat = (AyuAndroidUI.isEnabled ? 20.0 : 15.0) + params.rightInset
             
-            let titleFont = Font.regular(item.presentationData.fontSize.itemListBaseHeaderFontSize)
+            let titleFont = AyuAndroidUI.isEnabled ? Font.medium(14.0) : Font.regular(item.presentationData.fontSize.itemListBaseHeaderFontSize)
             
             var badgeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             if let badge = item.badge {
@@ -206,7 +206,8 @@ public class ItemListSectionHeaderItemNode: ListViewItemNode, ItemListItemNode {
                 textRightInset += actionLayoutAndApplyValue.0.size.width + 2.0
             }
             
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.text, font: titleFont, textColor: item.presentationData.theme.list.sectionHeaderTextColor), backgroundColor: nil, maximumNumberOfLines: item.multiline ? 0 : 1, truncationType: .end, constrainedSize: CGSize(width: params.width - params.leftInset - params.rightInset - textRightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let titleTextColor = AyuAndroidUI.isEnabled ? item.presentationData.theme.list.itemAccentColor : item.presentationData.theme.list.sectionHeaderTextColor
+            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: item.text, font: titleFont, textColor: titleTextColor), backgroundColor: nil, maximumNumberOfLines: item.multiline ? 0 : 1, truncationType: .end, constrainedSize: CGSize(width: params.width - params.leftInset - params.rightInset - textRightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             var accessoryTextString: NSAttributedString?
             var accessoryIcon: UIImage?
             if let accessoryText = item.accessoryText {

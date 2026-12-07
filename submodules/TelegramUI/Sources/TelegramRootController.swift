@@ -1,4 +1,5 @@
 import SGSimpleSettings
+import TelegramUIPreferences
 import Foundation
 import UIKit
 import Display
@@ -7,6 +8,7 @@ import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
+import ProfileScreen
 import ContactListUI
 import CallListUI
 import ChatListUI
@@ -23,7 +25,6 @@ import LegacyComponents
 import LegacyMediaPickerUI
 import LegacyCamera
 import ChatMediaSend
-import ShareController
 import AvatarNode
 import LocalMediaResources
 import ImageCompression
@@ -80,22 +81,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     public var rootTabController: TabBarController?
     
-    /// The Contacts screen `openContacts()` pushed; `getContactsController()` returns it while it is open.
-    private weak var contactsController: ContactsController?
-    private var sgContactsTabController: ContactsController?
-
-    private func makeSGContactsTabController() -> ContactsController {
-        let controller = ContactsController(context: self.context)
-        controller.isTab = true
-        controller.tabBarItem.title = self.presentationData.strings.Contacts_Title
-        let icon: UIImage = UIImage(bundleImageName: "Chat List/Tabs/IconContacts") ?? UIImage(bundleImageName: "Chat List/Tabs/IconChats") ?? UIImage()
-        controller.tabBarItem.image = icon
-        controller.tabBarItem.selectedImage = icon
-        if !self.presentationData.reduceMotion {
-            controller.tabBarItem.animationName = "TabContacts"
-        }
-        return controller
-    }
+    public var contactsController: ContactsController?
+    private weak var pushedContactsController: ContactsController?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -109,6 +96,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     private var applicationInFocusDisposable: Disposable?
     private var storyUploadEventsDisposable: Disposable?
+    private weak var ayuAndroidDrawerView: AyuAndroidDrawerOverlayView?
+    private var ayuAndroidDrawerObserver: NSObjectProtocol?
+    private var ayuAndroidEdgePanRecognizer: UIScreenEdgePanGestureRecognizer?
     
     override public var minimizedContainer: MinimizedContainer? {
         didSet {
@@ -167,10 +157,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
+        if let observer = self.ayuAndroidDrawerObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
     
     public func getContactsController() -> ViewController? {
-        return self.contactsController ?? self.sgContactsTabController
+        if let contactsController = self.contactsController, let rootTabController = self.rootTabController, rootTabController.controllers.contains(where: { $0 === contactsController }) {
+            return contactsController
+        }
+        return self.pushedContactsController
     }
     
     public func getChatsController() -> ViewController? {
@@ -218,7 +214,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     public func addRootControllers(hidePhoneInSettings: Bool, showContactsTab: Bool, showCallsTab: Bool, showNewsTab: Bool) {
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
         tabBarController.navigationPresentation = .master
-        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild)
+        // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
+        tabBarController.swipesBetweenTabsDisabled = { [weak self] in
+            if AyuAndroidUI.isEnabled {
+                return true
+            }
+            guard let self else {
+                return false
+            }
+            return self.context.getAppConfigValue("ios_killswitch_disable_tab_swipe") != nil
+        }
+        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge
             chatListController.tabBarItem.accessibilityValue = sharedContext.switchingData.chatListBadgeAccessibilityValue
@@ -229,12 +235,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         var controllers: [ViewController] = []
         
-        if showContactsTab {
-            let sgContactsTabController = self.makeSGContactsTabController()
-            self.sgContactsTabController = sgContactsTabController
-            controllers.append(sgContactsTabController)
+        let contactsController = ContactsController(context: self.context)
+        contactsController.isTab = true
+        contactsController.switchToChatsController = {  [weak self] in
+            self?.openChatsController(activateSearch: false)
         }
-
+        if showContactsTab && !showNewsTab {
+            controllers.append(contactsController)
+        }
+        
         if showCallsTab {
             controllers.append(callListController)
         }
@@ -252,25 +261,152 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             sharedContext.switchingData = (nil, nil, nil, nil)
         }
         
-        let accountSettingsController = PeerInfoScreenImpl(hidePhoneInSettings: hidePhoneInSettings, context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
+        // Settings v2 (`SettingsScreen`) when the process latched it (`SharedAccountContextImpl.latchSettingsV2`), else
+        // today's tab.
+        let accountSettingsController: PeerInfoScreen
+        if (self.context.sharedContext as? SharedAccountContextImpl)?.settingsV2Enabled == true {
+            let settingsScreen = SettingsScreen(context: self.context)
+            settingsScreen.parentController = self
+            accountSettingsController = settingsScreen
+        } else {
+            let peerInfoScreen = PeerInfoScreenImpl(hidePhoneInSettings: hidePhoneInSettings, context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
+            peerInfoScreen.parentController = self
+            accountSettingsController = peerInfoScreen
+        }
         accountSettingsController.tabBarItemDebugTapAction = { [weak self] in
             guard let strongSelf = self else {
                 return
             }
             strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
         }
-        accountSettingsController.parentController = self
         controllers.append(accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
         tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
         
+        self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
         self.chatListController = chatListController
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
         self.pushViewController(tabBarController, animated: false)
+        if AyuAndroidUI.isEnabled {
+            self.setupAyuAndroidDrawer()
+        }
+    }
+
+    private func setupAyuAndroidDrawer() {
+        if self.ayuAndroidDrawerObserver == nil {
+            self.ayuAndroidDrawerObserver = NotificationCenter.default.addObserver(forName: Notification.Name("AyuAndroidUI.openDrawer"), object: nil, queue: .main) { [weak self] _ in
+                self?.openAyuAndroidDrawer(animated: true)
+            }
+        }
+        if self.ayuAndroidEdgePanRecognizer == nil {
+            let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.handleAyuAndroidEdgePan(_:)))
+            edgePan.edges = .left
+            self.view.addGestureRecognizer(edgePan)
+            self.ayuAndroidEdgePanRecognizer = edgePan
+        }
+    }
+
+    private func canOpenAyuAndroidDrawer() -> Bool {
+        guard AyuAndroidUI.isEnabled, self.viewControllers.count == 1 else {
+            return false
+        }
+        return self.rootTabController?.currentController === self.chatListController
+    }
+
+    @objc private func handleAyuAndroidEdgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        let hostView = self.view!
+        let drawerWidth = max(240.0, min(320.0, hostView.bounds.width - 56.0))
+        switch recognizer.state {
+        case .began:
+            guard self.canOpenAyuAndroidDrawer(), self.ayuAndroidDrawerView == nil else {
+                return
+            }
+            let location = recognizer.location(in: hostView)
+            guard location.x <= 24.0 else {
+                return
+            }
+            self.openAyuAndroidDrawer(animated: false)
+        case .changed:
+            guard let drawer = self.ayuAndroidDrawerView else {
+                return
+            }
+            let tx = max(0.0, recognizer.translation(in: hostView).x)
+            drawer.updateInteractiveProgress(tx / drawerWidth)
+        case .ended, .cancelled:
+            guard let drawer = self.ayuAndroidDrawerView else {
+                return
+            }
+            let velocity = recognizer.velocity(in: hostView).x
+            let tx = max(0.0, recognizer.translation(in: hostView).x)
+            let shouldOpen = velocity > 300.0 || (velocity > -300.0 && tx > drawerWidth * 0.45)
+            drawer.finishInteractive(open: shouldOpen)
+        default:
+            break
+        }
+    }
+
+    public func openAyuAndroidDrawer(animated: Bool = true) {
+        guard AyuAndroidUI.isEnabled, self.ayuAndroidDrawerView == nil else {
+            return
+        }
+        self.view.endEditing(true)
+        let drawer = AyuAndroidDrawerOverlayView(context: self.context, onAction: { [weak self] action in
+            self?.handleAyuAndroidDrawerAction(action)
+        }, onDismissed: { [weak self] in
+            self?.ayuAndroidDrawerView = nil
+        })
+        self.ayuAndroidDrawerView = drawer
+        drawer.present(in: self.view, animated: animated)
+    }
+
+    private func handleAyuAndroidDrawerAction(_ action: AyuAndroidDrawerAction) {
+        switch action {
+        case .newGroup:
+            let controller = self.context.sharedContext.makeCreateGroupController(context: self.context, peerIds: [], initialTitle: nil, mode: .generic, completion: nil)
+            self.pushViewController(controller)
+        case .contacts:
+            let contactsController = ContactsController(context: self.context, mode: .navigation)
+            self.pushedContactsController = contactsController
+            self.pushViewController(contactsController)
+        case .calls:
+            let callListController = CallListController(context: self.context, mode: .navigation)
+            self.pushViewController(callListController)
+        case .savedMessages:
+            self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self, context: self.context, chatLocation: .peer(id: self.context.account.peerId)))
+        case .settings:
+            let settingsController: ViewController
+            if (self.context.sharedContext as? SharedAccountContextImpl)?.settingsV2Enabled == true {
+                let screen = SettingsScreen(context: self.context)
+                screen.parentController = self
+                settingsController = screen
+            } else {
+                let screen = PeerInfoScreenImpl(hidePhoneInSettings: SGSimpleSettings.shared.hidePhoneInSettings, context: self.context, updatedPresentationData: nil, peerId: self.context.account.peerId, avatarInitiallyExpanded: false, isOpenedFromChat: false, reactionSourceMessageId: nil, callMessages: [], isSettings: true)
+                screen.parentController = self
+                settingsController = screen
+            }
+            self.pushViewController(settingsController)
+        case .ayuGram:
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "ayugram://settings", forceExternal: false, presentationData: presentationData, navigationController: self, dismissInput: { [weak self] in
+                self?.view.endEditing(true)
+            })
+        case .toggleNightMode:
+            let isDark = self.presentationData.theme.overallDarkAppearance
+            let _ = updatePresentationThemeSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { current in
+                var updated = current
+                updated.theme = isDark ? .builtin(.dayClassic) : .builtin(.night)
+                updated.automaticThemeSwitchSetting.trigger = .explicitNone
+                return updated
+            }).start()
+        case let .switchAccount(accountId):
+            self.context.sharedContext.switchToAccount(id: accountId, fromSettingsController: nil, withChatListController: nil)
+        case .addAccount:
+            self.context.sharedContext.beginNewAuth(testingEnvironment: false)
+        }
     }
         
     public func updateRootControllers(showContactsTab: Bool, showCallsTab: Bool, showNewsTab: Bool) {
@@ -278,13 +414,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
-        if showContactsTab {
-            if self.sgContactsTabController == nil {
-                self.sgContactsTabController = self.makeSGContactsTabController()
-            }
-            if let sgContactsTabController = self.sgContactsTabController {
-                controllers.append(sgContactsTabController)
-            }
+        if showContactsTab && !showNewsTab {
+            controllers.append(self.contactsController!)
         }
         if showCallsTab {
             controllers.append(self.callListController!)
@@ -295,7 +426,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
 
-        // A removed selected tab would otherwise fall back to index 0: select Chats instead.
+        // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
         var selectedIndex: Int?
         if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
             selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
@@ -409,7 +540,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         self.popToRoot(animated: false)
         
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         
@@ -783,12 +914,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 return
             }
             
-            var chatListController: ChatListControllerImpl?
+            var chatListController: ChatListController?
             
             if externalState.isPeerArchived {
                 var viewControllers = self.viewControllers
                 
-                let archiveController = ChatListControllerImpl(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                let archiveController = context.sharedContext.makeChatListController(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                 if !externalState.isForcedTarget {
                     externalState.transitionOut = archiveController.storyCameraTransitionOut()
                 }
@@ -796,7 +927,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 viewControllers.insert(archiveController, at: 1)
                 self.setViewControllers(viewControllers, animated: false)
             } else {
-                chatListController = self.chatListController as? ChatListControllerImpl
+                chatListController = self.chatListController
                 if !externalState.isForcedTarget {
                     externalState.transitionOut = chatListController?.storyCameraTransitionOut()
                 }
@@ -826,7 +957,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
         }
         
-        if let _ = self.chatListController as? ChatListControllerImpl {
+        if self.chatListController != nil {
             var index: Int32 = 0
             let groupingId = Int32.random(in: 2000000 ..< Int32.max)
             for result in results {
@@ -935,31 +1066,46 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     }
     
-    /// Contacts has no tab: the Settings tab, with the screen Settings ▸ Contacts pushes over it.
     public func openContacts() {
+        if AyuAndroidUI.isEnabled {
+            self.popToRoot(animated: false)
+            let contactsController = ContactsController(context: self.context, mode: .navigation)
+            self.pushedContactsController = contactsController
+            self.pushViewController(contactsController)
+            return
+        }
         guard let rootTabController = self.rootTabController else {
             return
         }
         
         self.popToRoot(animated: false)
     
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 is ContactsController }) {
             rootTabController.selectedIndex = index
+            return
         }
         
-        let contactsController = ContactsController(context: self.context)
-        self.contactsController = contactsController
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
+            rootTabController.selectedIndex = index
+        }
+        let contactsController = ContactsController(context: self.context, mode: .navigation)
+        self.pushedContactsController = contactsController
         self.pushViewController(contactsController)
     }
         
     public func openSettings(edit: Bool) {
+        if AyuAndroidUI.isEnabled {
+            self.popToRoot(animated: false)
+            self.handleAyuAndroidDrawerAction(.settings)
+            return
+        }
         guard let rootTabController = self.rootTabController else {
             return
         }
         
         self.popToRoot(animated: false)
     
-        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
+        if let index = rootTabController.controllers.firstIndex(where: { $0 === self.accountSettingsController }) {
             rootTabController.selectedIndex = index
         }
         

@@ -278,6 +278,7 @@
 "Ayu.ClearHistory" = "Εκκαθάριση ιστορικού";
 "Ayu.EmptyHistory" = "Δεν υπάρχει ακόμη ιστορικό";
 "Ayu.SaveMedia" = "Αποθήκευση μέσων από την κρυφή μνήμη";
+"Ayu.BackgroundDimming" = "Σκοτεινότητα φόντου";
 "Ayu.BeforeEdit" = "Πριν την επεξεργασία";
 "Ayu.Deleted" = "Διαγράφηκε";
 "Ayu.ServerPresence" = "Στον διακομιστή: %@";
@@ -296,6 +297,9 @@
 "Ayu.HistoryInfo" = "Μόνο επιλεγμένες συνομιλίες. Φωτογραφίες στην κρυφή μνήμη και κείμενο: 30 ημέρες, έως 200 εγγραφές. Χωρίς μυστικά ή προσωρινά μηνύματα.";
 "Ayu.ReadWarning" = "Αποστολή απόδειξης ανάγνωσης της συνομιλίας έως αυτό το μήνυμα;";
 "Ayu.ViewWarning" = "Επιβεβαίωση προβολής και έναρξη χρονομέτρου προσωρινών πολυμέσων;";
+
+"Ayu.RowOpacity" = "Αδιαφάνεια γραμμών συνομιλιών";
+"Ayu.MediaImportError" = "Αδύνατη η εισαγωγή αρχείου. Μέγιστο: 100 MB.";
 "Ayu.SilentSending" = "Αποστολή χωρίς ήχο";
 "Ayu.SilentNever" = "Ποτέ";
 "Ayu.SilentInGhost" = "Σε λειτουργία φάντασμα";
@@ -362,6 +366,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "Χειριστήρια βίντεο στο κάτω μέρος";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

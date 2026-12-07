@@ -3,6 +3,7 @@ import UIKit
 import Darwin
 import SwiftSignalKit
 import TelegramCore
+import SGSimpleSettings
 
 final class AyuGramHeatGuard {
     private struct ThreadSample {
@@ -115,6 +116,11 @@ final class AyuGramHeatGuard {
 
     private func trip(reason: String) {
         if self.tripped {
+            return
+        }
+        if !AyuGramPower.heatGuard {
+            AyuGramSessionLog.log("heat: \(reason), protection is off in AyuGram > Client > Power saving")
+            self.hotSamples = 0
             return
         }
         self.tripped = true

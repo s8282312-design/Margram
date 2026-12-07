@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 import SGSimpleSettings
 import SGStrings
 
-public let ayuGramPluginPermissions: [String] = ["messages.read", "messages.send", "messages.intercept", "account.basic", "ui.inject", "network.client", "notifications"]
+public let ayuGramPluginPermissions: [String] = ["messages.read", "messages.send", "messages.intercept", "account.basic", "ui.inject", "network.client", "notifications", "translate"]
 
 public struct AyuGramPluginInfo: Codable, Equatable {
     public var id: String
@@ -191,7 +191,11 @@ private let ayuGramPluginPrelude = """
       openURL: function(url) { return call("system.openURL", [String(url)]); },
       haptic: function(kind) { return call("system.haptic", [String(kind || "light")]); }
     },
-    log: { write: function(level, tag, text) { native.log(String(level || "info"), "[" + String(tag || "") + "] " + String(text || "")); } }
+    log: { write: function(level, tag, text) { native.log(String(level || "info"), "[" + String(tag || "") + "] " + String(text || "")); } },
+    translate: function(text, toLang) { return callAsync("ayu.translate", [String(text || ""), toLang ? String(toLang) : ""]); }
+  };
+  globalThis.ayu = {
+    translate: function(text, toLang) { return callAsync("ayu.translate", [String(text || ""), toLang ? String(toLang) : ""]); }
   };
 })();
 """
@@ -733,6 +737,8 @@ final class AyuGramPluginRuntime {
             return "network.client"
         case "notifications.show":
             return "notifications"
+        case "ayu.translate":
+            return "translate"
         default:
             return nil
         }
@@ -832,7 +838,24 @@ final class AyuGramPluginRuntime {
             }
             let hookName = item["hookName"] as? String ?? id
             let locations = item["locations"] as? [String] ?? ["message"]
-            self.manager?.setMenuItem(AyuGramPluginMenuItem(pluginId: self.info.id, itemId: id, title: String(title.prefix(60)), hookName: hookName, locations: locations))
+            let locale = self.manager?.currentLocale ?? "en"
+            let normalizedLocale = AyuGramPluginTranslator.shared.normalizeLanguage(locale)
+            var resolvedTitle = String(title.prefix(60))
+            var hasLocalized = false
+            if let titles = item["titles"] as? [String: String], let localized = titles[normalizedLocale] ?? titles[locale], !localized.isEmpty {
+                resolvedTitle = String(localized.prefix(60))
+                hasLocalized = true
+            }
+            let pluginId = self.info.id
+            self.manager?.setMenuItem(AyuGramPluginMenuItem(pluginId: pluginId, itemId: id, title: resolvedTitle, hookName: hookName, locations: locations))
+            if !hasLocalized && AyuGramPluginTranslator.enabled {
+                AyuGramPluginTranslator.shared.translateUIString(resolvedTitle, locale: locale, completion: { [weak self] translated in
+                    guard let self, translated != resolvedTitle else {
+                        return
+                    }
+                    self.manager?.setMenuItem(AyuGramPluginMenuItem(pluginId: pluginId, itemId: id, title: String(translated.prefix(60)), hookName: hookName, locations: locations))
+                })
+            }
             return ayuGramPluginJSON(true)
         case "menu.removeItem":
             self.manager?.removeMenuItem(pluginId: self.info.id, itemId: args.first as? String ?? "")
@@ -1001,6 +1024,20 @@ final class AyuGramPluginRuntime {
                     self?.resolve(callbackId, value: value, error: nil)
                 })
             }
+        case "ayu.translate":
+            guard let text = args.first as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                self.resolve(callbackId, value: "", error: nil)
+                return
+            }
+            let requestedLang = args.count > 1 ? (args[1] as? String ?? "") : ""
+            let targetLang = requestedLang.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? manager.currentLocale : requestedLang
+            AyuGramPluginTranslator.shared.translateText(String(text.prefix(4000)), to: targetLang, rateLimitKey: self.info.id, completion: { [weak self] translated, failure in
+                if let translated {
+                    self?.resolve(callbackId, value: translated, error: nil)
+                } else {
+                    self?.resolve(callbackId, value: nil, error: failure ?? "translation failed")
+                }
+            })
         case "net.fetch":
             guard let text = args.first as? String, let url = URL(string: text), url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), ayuGramPluginDomainAllowed(host: host, domains: self.info.domains) else {
                 self.resolve(callbackId, value: nil, error: "this address is not in the plugin domains")
@@ -1657,6 +1694,10 @@ public final class AyuGramPluginManager {
         }
         let controller = textAlertController(context: context, title: title.isEmpty ? nil : title, text: String(text.prefix(4000)), actions: actions, actionLayout: actions.count > 2 ? .vertical : .horizontal, dismissOnOutsideTap: false)
         context.sharedContext.mainWindow?.present(controller, on: .root)
+    }
+
+    var currentLocale: String {
+        return self.context?.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode } ?? "en"
     }
 
     func openChat(peerId: EnginePeer.Id) {

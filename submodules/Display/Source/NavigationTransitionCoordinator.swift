@@ -158,8 +158,9 @@ final class NavigationTransitionCoordinator {
         // offset, constant through the transition.
         self.shadowNode = ASDisplayNode()
         self.shadowNode.isUserInteractionEnabled = false
+        self.shadowNode.isHidden = AyuAndroidUI.isEnabled
         self.shadowNode.layer.shadowColor = UIColor.black.cgColor
-        self.shadowNode.layer.shadowOpacity = 0.04
+        self.shadowNode.layer.shadowOpacity = AyuAndroidUI.isEnabled ? 0.0 : 0.04
         self.shadowNode.layer.shadowRadius = 12.0
         self.shadowNode.layer.shadowOffset = CGSize(width: 0.0, height: -3.0)
         self.clock = NavigationAnimationClock(hostView: container.view)
@@ -256,6 +257,10 @@ final class NavigationTransitionCoordinator {
     deinit {
         // A container dropped mid-transition (split ↔ flat, a dismissed modal) never runs the completion that ends the
         // morph; without this the lifted bars would never get their contents back.
+        if AyuAndroidUI.isEnabled {
+            self.topNode.alpha = 1.0
+            self.bottomNode.alpha = 1.0
+        }
         self.clock.stop()
         self.endNavigationBarTransition(lingering: false)
         if let expansion = self.expansion, !self.expansionEnded {
@@ -345,10 +350,18 @@ final class NavigationTransitionCoordinator {
         
         let containerSize = self.container.bounds.size
         
+        if AyuAndroidUI.isEnabled && !self.isInteractive {
+            let offsetY = floorToScreenPixels(position * containerSize.height * 0.08)
+            let bottomOffsetY = floorToScreenPixels(-(1.0 - position) * containerSize.height * 0.02)
+            let topFrame = CGRect(origin: CGPoint(x: 0.0, y: offsetY), size: containerSize)
+            let bottomFrame = CGRect(origin: CGPoint(x: 0.0, y: bottomOffsetY), size: containerSize)
+            let dimFrame = CGRect(origin: CGPoint(x: 0.0, y: dimInset), size: CGSize(width: containerSize.width, height: containerSize.height - dimInset))
+            let dimAlpha = max(0.0, min(1.0, 1.0 - position)) * 0.1
+            return NavigationTransitionScreenLayout(topFrame: topFrame, bottomFrame: bottomFrame, dimFrame: dimFrame, dimAlpha: dimAlpha, fraction: 1.0 - position)
+        }
         let topFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(position * containerSize.width), y: 0.0), size: containerSize)
-        let bottomFrame = CGRect(origin: CGPoint(x: self.isFlat ? -floorToScreenPixels((1.0 - position) * containerSize.width) : ((position - 1.0) * containerSize.width * 0.3), y: 0.0), size: containerSize)
+        let bottomFrame = CGRect(origin: CGPoint(x: AyuAndroidUI.isEnabled ? 0.0 : (self.isFlat ? -floorToScreenPixels((1.0 - position) * containerSize.width) : ((position - 1.0) * containerSize.width * 0.3)), y: 0.0), size: containerSize)
         let dimFrame = CGRect(origin: CGPoint(x: 0.0, y: dimInset), size: CGSize(width: max(0.0, topFrame.minX + self.container.overflowInset + 62.0), height: containerSize.height - dimInset))
-        // UIKit: black at 0.1, linear in the progress.
         let dimAlpha = max(0.0, min(1.0, 1.0 - position)) * 0.1
         return NavigationTransitionScreenLayout(topFrame: topFrame, bottomFrame: bottomFrame, dimFrame: dimFrame, dimAlpha: dimAlpha, fraction: 1.0 - position)
     }
@@ -384,6 +397,12 @@ final class NavigationTransitionCoordinator {
         
         if self.expansion == nil {
             transition.updateFrame(node: self.bottomNode, frame: layout.bottomFrame)
+            if AyuAndroidUI.isEnabled && !self.isInteractive {
+                let topAlpha = max(0.0, min(1.0, layout.fraction))
+                let bottomAlpha = 1.0 - 0.1 * topAlpha
+                transition.updateAlpha(node: self.topNode, alpha: topAlpha)
+                transition.updateAlpha(node: self.bottomNode, alpha: bottomAlpha)
+            }
         }
         
         if updatesBars {
@@ -842,6 +861,10 @@ final class NavigationTransitionCoordinator {
         self.currentCompletion = completion
         self.runningTarget = 1.0
         let f = {
+            if AyuAndroidUI.isEnabled {
+                self.topNode.alpha = 1.0
+                self.bottomNode.alpha = 1.0
+            }
             self.dimNode.removeFromSupernode()
             self.shadowNode.removeFromSupernode()
             

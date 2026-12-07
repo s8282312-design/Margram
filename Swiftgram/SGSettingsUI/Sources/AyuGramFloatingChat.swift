@@ -684,13 +684,18 @@ public func ayuGramOpenFloatingChat(context: AccountContext, peerId: EnginePeer.
 }
 
 public func ayuGramOpenFloatingProfile(context: AccountContext, peer: EnginePeer, openFull: @escaping () -> Void) {
-    ayuGramFloatingPresent(context: context, key: "profile:\(peer.id.toInt64())", title: peer.compactDisplayTitle, watchPeerId: nil, makeRoot: {
-        return context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil)
-    }, openFull: openFull)
+    Task { @MainActor in
+        guard let root = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+            return
+        }
+        ayuGramFloatingPresent(context: context, key: "profile:\(peer.id.toInt64())", title: peer.compactDisplayTitle, watchPeerId: nil, makeRoot: {
+            return root
+        }, openFull: openFull)
+    }
 }
 
 public func ayuGramOpenFloatingAccount(context: AccountContext, title: String, openFull: @escaping () -> Void) {
     ayuGramFloatingPresent(context: context, key: "account:\(context.account.id.int64)", title: title, watchPeerId: nil, makeRoot: {
-        return context.sharedContext.makeChatListController(context: context, location: .chatList(groupId: EngineChatList.Group(.root)), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: false, enableDebugActions: false)
+        return context.sharedContext.makeChatListController(context: context, location: .chatList(groupId: EngineChatList.Group(.root)), controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: false, enableDebugActions: false, isSideList: false)
     }, openFull: openFull)
 }

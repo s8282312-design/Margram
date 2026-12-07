@@ -15,7 +15,9 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = sgdeps + [
+        "//submodules/TelegramUI/Components/CoreList:CoreList",
         "//submodules/TelegramAudio:TelegramAudio",
+        "//submodules/AudioFeatureExtraction",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/TemporaryCachedPeerDataManager:TemporaryCachedPeerDataManager",
         "//submodules/DeviceLocationManager:DeviceLocationManager",

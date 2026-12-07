@@ -33,7 +33,8 @@ final class AyuGramSilentVideoRenderer {
     var firstFrameDisplayed: (() -> Void)?
     var loopStarted: (() -> Void)?
 
-    private let asset: AVURLAsset
+    private let url: URL
+    private var asset: AVURLAsset
     private let queue = DispatchQueue(label: "org.ayugram.silent-video", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var reader: AVAssetReader?
@@ -44,35 +45,23 @@ final class AyuGramSilentVideoRenderer {
     private var loopHasFrames = false
     private var notifiedFirstFrame = false
     private var wantsPlayback = false
+    private var retryCount = 0
     private var trackFrameInterval: Double = 1.0 / 30.0
     private var observers: [NSObjectProtocol] = []
 
     private static var isBlockedByPower: Bool {
-        let info = ProcessInfo.processInfo
-        #if os(iOS)
-        if info.isLowPowerModeEnabled {
-            return true
-        }
-        #endif
-        return info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        return ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.critical.rawValue
     }
 
     init(url: URL) {
+        self.url = url
         self.asset = AVURLAsset(url: url)
         self.layer.videoGravity = .resizeAspectFill
         let center = NotificationCenter.default
-        #if os(iOS)
-        let names: [Notification.Name] = [
-            AyuGramSilentVideoGate.didChange,
-            ProcessInfo.thermalStateDidChangeNotification,
-            Notification.Name.NSProcessInfoPowerStateDidChange
-        ]
-        #else
         let names: [Notification.Name] = [
             AyuGramSilentVideoGate.didChange,
             ProcessInfo.thermalStateDidChangeNotification
         ]
-        #endif
         for name in names {
             self.observers.append(center.addObserver(forName: name, object: nil, queue: .main, using: { [weak self] _ in
                 guard let self, self.wantsPlayback else {
@@ -97,6 +86,7 @@ final class AyuGramSilentVideoRenderer {
 
     func start() {
         self.wantsPlayback = true
+        self.retryCount = 0
         if AyuGramSilentVideoGate.isSuspended() || AyuGramSilentVideoRenderer.isBlockedByPower {
             return
         }
@@ -109,12 +99,15 @@ final class AyuGramSilentVideoRenderer {
     }
 
     private func startDecoding() {
-        if self.layer.status == .failed {
+        if self.layer.status == .failed || self.layer.requiresFlushToResumeDecoding {
             self.layer.flush()
         }
         self.queue.async { [weak self] in
             guard let self, self.timer == nil else { return }
-            guard self.restartLoop() else { return }
+            guard self.restartLoop() else {
+                self.scheduleRetry()
+                return
+            }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: self.trackFrameInterval, leeway: .milliseconds(8))
             timer.setEventHandler { [weak self] in
@@ -122,6 +115,23 @@ final class AyuGramSilentVideoRenderer {
             }
             self.timer = timer
             timer.resume()
+        }
+    }
+
+    private func scheduleRetry() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wantsPlayback, self.retryCount < 3 else {
+                return
+            }
+            self.retryCount += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.wantsPlayback else {
+                    return
+                }
+                if !AyuGramSilentVideoGate.isSuspended() && !AyuGramSilentVideoRenderer.isBlockedByPower {
+                    self.startDecoding()
+                }
+            }
         }
     }
 
@@ -144,6 +154,9 @@ final class AyuGramSilentVideoRenderer {
         self.pending = nil
         self.loopStartTimestamp = nil
         self.loopHasFrames = false
+        if self.asset.tracks(withMediaType: .video).isEmpty {
+            self.asset = AVURLAsset(url: self.url)
+        }
         guard let track = self.asset.tracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: self.asset) else {
             return false
         }
@@ -169,6 +182,14 @@ final class AyuGramSilentVideoRenderer {
 
     private func tick() {
         guard let output = self.output else { return }
+        if self.reader?.status == .failed {
+            if !self.restartLoop() {
+                self.timer?.cancel()
+                self.timer = nil
+                self.scheduleRetry()
+            }
+            return
+        }
         let elapsed = CACurrentMediaTime() - self.loopStartTime
         var frame: CMSampleBuffer?
         var frameOffset: Double = 0.0
@@ -215,6 +236,7 @@ final class AyuGramSilentVideoRenderer {
             if !self.loopHasFrames || !self.restartLoop() {
                 self.timer?.cancel()
                 self.timer = nil
+                self.scheduleRetry()
             }
         }
     }
@@ -226,11 +248,14 @@ final class AyuGramSilentVideoRenderer {
             }
         }
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if self.layer.status == .failed {
+            guard let self, self.wantsPlayback else { return }
+            if self.layer.status == .failed || self.layer.requiresFlushToResumeDecoding {
                 self.layer.flush()
             }
-            guard !self.layer.isHidden, self.layer.opacity > 0.01, self.layer.isReadyForMoreMediaData else { return }
+            guard self.layer.isReadyForMoreMediaData else { return }
+            if self.notifiedFirstFrame {
+                guard !self.layer.isHidden, self.layer.opacity > 0.01 else { return }
+            }
             self.layer.enqueue(sample)
             if !self.notifiedFirstFrame {
                 self.notifiedFirstFrame = true

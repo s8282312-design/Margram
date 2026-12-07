@@ -8,7 +8,7 @@ import DynamicCornerRadiusView
 import TelegramPresentationData
 import EdgeEffect
 
-private let sheetTopCornerRadius: CGFloat = AyuLegacyUI.isEnabled ? 12.0 : 40.0
+private let sheetTopCornerRadius: CGFloat = AyuAndroidUI.isEnabled ? 16.0 : (AyuLegacyUI.isEnabled ? 12.0 : 40.0)
 
 public final class ResizableSheetComponentEnvironment: Equatable {
     public struct BoundsUpdate {
@@ -378,6 +378,8 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
         private var isUpdating: Bool = false
         private var environment: ResizableSheetComponentEnvironment?
         private var itemLayout: ItemLayout?
+        // The top inset the sheet is locked expanded at (`locksExpansion`), nil while it is not.
+        private var lockedTopInset: CGFloat?
         private var containerUsesCornerRadii = false
         private var registeredExternalState: ExternalState?
         private weak var trackedScrollView: UIScrollView?
@@ -396,6 +398,10 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             self.backgroundLayer.cornerRadius = sheetTopCornerRadius
 
             self.backgroundHandleView = UIImageView()
+            if AyuAndroidUI.isEnabled {
+                self.backgroundHandleView.backgroundColor = UIColor(white: 0.5, alpha: 0.4)
+                self.backgroundHandleView.layer.cornerRadius = 2.0
+            }
 
             self.navigationBarContainer = SparseContainerView()
             self.bottomContainer = SparseContainerView()
@@ -429,6 +435,9 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             self.addSubview(self.dimView)
             self.addSubview(self.containerView)
             self.containerView.layer.addSublayer(self.backgroundLayer)
+            if AyuAndroidUI.isEnabled {
+                self.containerView.addSubview(self.backgroundHandleView)
+            }
 
             self.scrollView.delaysContentTouches = true
             self.scrollView.canCancelContentTouches = true
@@ -636,7 +645,9 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
                 self.dismissStartTranslation = nil
             case .changed:
                 let trackedScrollViewIsAtTop = self.trackedScrollView.map { $0.contentOffset.y <= self.trackedScrollViewTopOffset($0) + 0.5 } ?? true
-                let shouldStartDismiss = self.scrollView.contentOffset.y <= 0.0 && trackedScrollViewIsAtTop && translation.y > 0.0
+                // Locked expanded, the sheet rests at its top inset rather than at zero.
+                let restingOffset = self.lockedTopInset ?? 0.0
+                let shouldStartDismiss = self.scrollView.contentOffset.y <= restingOffset && trackedScrollViewIsAtTop && translation.y > 0.0
                 if shouldStartDismiss {
                     if !self.isDismissingInteractively {
                         self.isDismissingInteractively = true
@@ -646,7 +657,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
 
                     let start = self.dismissStartTranslation ?? translation.y
                     let dismissOffset = max(0.0, translation.y - start)
-                    self.scrollView.contentOffset = .zero
+                    self.scrollView.contentOffset = CGPoint(x: 0.0, y: restingOffset)
                     self.updateDismissTranslation(dismissOffset)
                 } else if self.isDismissingInteractively {
                     let start = self.dismissStartTranslation ?? translation.y
@@ -779,11 +790,14 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
                 return
             }
             var topContentInset: CGFloat = 0.0
+            var lockedTopInset: CGFloat?
             if component.locksExpansion && !itemLayout.isCentered && !component.isFullscreen {
                 if self.scrollView.contentInset.top < 0.0 || self.scrollView.bounds.minY >= itemLayout.topInset - 0.5 {
                     topContentInset = -itemLayout.topInset
+                    lockedTopInset = itemLayout.topInset
                 }
             }
+            self.lockedTopInset = lockedTopInset
             if self.scrollView.contentInset.top != topContentInset {
                 self.ignoreScrolling = true
                 self.scrollView.contentInset.top = topContentInset
@@ -808,6 +822,14 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             var topOffset = -self.scrollView.bounds.minY + itemLayout.topInset
             topOffset = component.isEmbedded || scrollsCenteredContent ? 0.0 : max(0.0, topOffset)
             transition.setTransform(layer: self.backgroundLayer, transform: CATransform3DMakeTranslation(0.0, topOffset + itemLayout.containerInset, 0.0))
+            if AyuAndroidUI.isEnabled {
+                let handleWidth: CGFloat = 32.0
+                let handleHeight: CGFloat = 4.0
+                let handleX = floor((self.containerView.bounds.width - handleWidth) * 0.5)
+                let handleY = topOffset + itemLayout.containerInset + 8.0
+                transition.setFrame(view: self.backgroundHandleView, frame: CGRect(x: handleX, y: handleY, width: handleWidth, height: handleHeight))
+                self.containerView.bringSubviewToFront(self.backgroundHandleView)
+            }
 
             transition.setPosition(view: self.navigationBarContainer, position: CGPoint(x: 0.0, y: topOffset + itemLayout.containerInset))
             if let islandLayout = self.headerIslandLayout {
@@ -827,7 +849,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             var topOffsetFraction = self.scrollView.bounds.minY / 100.0
             topOffsetFraction = max(0.0, min(1.0, topOffsetFraction))
 
-            if component.isFullscreen || component.isEmbedded || itemLayout.isCentered || environment.inputHeight > 0.0 {
+            if component.isFullscreen || component.isEmbedded || itemLayout.isCentered || environment.inputHeight > 0.0 || self.lockedTopInset != nil {
                 topOffsetFraction = 1.0
             }
             
@@ -1294,6 +1316,15 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             if component.isFullscreen || component.isEmbedded || isCentered {
                 topInset = 0.0
             }
+            // Locked expanded, the sheet keeps its top inset when the keyboard comes or goes. A new one would move the
+            // content and the scroll offset by the same amount, in two animations that cancel only if they start
+            // together: the scroll offset's starts from a presentation value, which a slow main thread reads stale,
+            // and the content dropped and slid back with the keyboard (#210).
+            // The held inset only offsets the content and the scroll origin together, so a new status bar height
+            // still moves the content with the container; a new width resets the scrolling and the inset with it.
+            if component.locksExpansion, !component.isFullscreen, !component.isEmbedded, !isCentered, !resetScrolling, let lockedTopInset = self.lockedTopInset {
+                topInset = lockedTopInset
+            }
             
             let scrollContentHeight = max(topInset + contentHeight + containerInset + sheetEnvironment.inputHeight, layoutSize.height - containerInset)
 
@@ -1307,7 +1338,12 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             self.containerView.layer.maskedCorners = isCentered ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             self.itemLayout = ItemLayout(containerSize: layoutSize, containerInset: containerInset, containerCornerRadius: containerCornerRadius, containerBottomCornerRadii: containerBottomCornerRadii, bottomInset: sheetEnvironment.safeInsets.bottom, topInset: topInset, fillingSize: fillingSize, isTablet: sheetEnvironment.metrics.isTablet, isCentered: isCentered)
 
-            transition.setFrame(view: self.scrollContentView, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: layoutSize.width, height: contentHeight)))
+            // Position and bounds, not the frame: a frame read back from position and bounds can be off in its last
+            // bit, so an update without animation that asked for the same frame mid-animation did not match, set it
+            // again and cut the animation short: the content jumped to its end while the background still moved.
+            let scrollContentFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: layoutSize.width, height: contentHeight))
+            transition.setPosition(view: self.scrollContentView, position: scrollContentFrame.center)
+            transition.setBounds(view: self.scrollContentView, bounds: CGRect(origin: CGPoint(), size: scrollContentFrame.size))
 
             transition.setPosition(layer: self.backgroundLayer, position: CGPoint(x: backgroundCenterX, y: layoutSize.height / 2.0))
             transition.setBounds(layer: self.backgroundLayer, bounds: CGRect(origin: CGPoint(), size: CGSize(width: fillingSize, height: layoutSize.height)))

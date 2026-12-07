@@ -77,9 +77,15 @@ open class ActionSheetController: ViewController, PresentableController, Standal
     }
     
     public func setItemGroups(_ groups: [ActionSheetItemGroup]) {
-        self.groups = groups
+        let resolvedGroups: [ActionSheetItemGroup]
+        if AyuAndroidUI.isEnabled && groups.count > 1 && groups.last?.items.count == 1 {
+            resolvedGroups = Array(groups.dropLast())
+        } else {
+            resolvedGroups = groups
+        }
+        self.groups = resolvedGroups
         if self.isViewLoaded {
-            self.actionSheetNode.setGroups(groups)
+            self.actionSheetNode.setGroups(resolvedGroups)
         }
     }
     

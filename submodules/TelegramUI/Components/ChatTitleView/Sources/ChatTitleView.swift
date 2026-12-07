@@ -24,7 +24,7 @@ import ComponentDisplayAdapters
 import GlassBackgroundComponent
 import AnimatedTextComponent
 
-private let titleFont = Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
+private let titleFont = AyuAndroidUI.isEnabled ? Font.with(size: 18.0, design: .regular, weight: .medium, traits: [.monospacedNumbers]) : Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers])
 private let subtitleFont = Font.regular(13.0)
 
 public enum ChatTitleContent: Equatable {
@@ -175,6 +175,8 @@ enum ChatTitleCredibilityIcon: Equatable {
     case none
     case fake
     case scam
+    /// The server marked the chat as spam (`PeerStatusSettings.Flags.spam`).
+    case spam
     case verified
     case premium
     case emojiStatus(PeerEmojiStatus)
@@ -190,9 +192,10 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     
     private let context: AccountContext
     
-    /// An agent bot's chat shows its model under the title, and follows the composer's model chip.
-    private var agentSelectionPeerId: EnginePeer.Id?
-    private let agentSelectionDisposable = MetaDisposable()
+    /// An agent bot's chat shows the agent's model under the title, and follows it when it changes.
+    private var isObservingAgentSettings = false
+    private var agentModelName: String?
+    private let agentSettingsDisposable = MetaDisposable()
     
     private var theme: PresentationTheme
     private var strings: PresentationStrings
@@ -310,7 +313,9 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                 }
                                 if peer.id != self.context.account.peerId {
                                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                                    if peer.isFake {
+                                    if let cachedData = peerView.cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.contains(.spam) {
+                                        titleCredibilityIcon = .spam
+                                    } else if peer.isFake {
                                         titleCredibilityIcon = .fake
                                     } else if peer.isScam {
                                         titleCredibilityIcon = .scam
@@ -636,8 +641,9 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                         let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: titleTheme.rootController.navigationBar.secondaryTextColor)
                                         state = .info(string, .generic)
                                     } else if let _ = user.botInfo, isAgentBotPeer(appConfiguration: self.context.currentAppConfiguration.with({ $0 }), peerId: user.id) {
-                                        self.observeAgentSelection(peerId: user.id)
-                                        let statusText = AgentChatPlaceholderOptions.shared.selection(peerId: user.id).model.fullTitle
+                                        self.observeAgentSettings()
+                                        // Until the agent's settings are known, a bot's usual status.
+                                        let statusText = self.agentModelName ?? self.strings.Bot_GenericBotStatus
                                         let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: titleTheme.rootController.navigationBar.secondaryTextColor)
                                         state = .info(string, .generic)
                                     } else if let _ = user.botInfo {
@@ -771,23 +777,27 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
     }
     
     deinit {
-        self.agentSelectionDisposable.dispose()
+        self.agentSettingsDisposable.dispose()
     }
     
-    private func observeAgentSelection(peerId: EnginePeer.Id) {
-        if self.agentSelectionPeerId == peerId {
+    private func observeAgentSettings() {
+        // While the agent API is parked (`agentApiIsAvailable` false) the title keeps a bot's usual status, not a
+        // model name cached before.
+        if self.isObservingAgentSettings || !agentApiIsAvailable {
             return
         }
-        self.agentSelectionPeerId = peerId
-        // The signal delivers the current value at once, inside the status update that subscribes; skip it.
-        var isFirst = true
-        self.agentSelectionDisposable.set((AgentChatPlaceholderOptions.shared.selectionSignal(peerId: peerId)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            if isFirst {
-                isFirst = false
+        self.isObservingAgentSettings = true
+        self.agentSettingsDisposable.set((self.context.engine.agent.cachedSettings()
+        |> map { settings -> String? in
+            return settings?.modelName ?? settings?.model
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] modelName in
+            guard let self, self.agentModelName != modelName else {
                 return
             }
-            let _ = self?.updateStatus()
+            self.agentModelName = modelName
+            let _ = self.updateStatus()
         }))
     }
     
@@ -936,6 +946,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_FakeAccount.uppercased())
         case .scam:
             titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_ScamAccount.uppercased())
+        case .spam:
+            titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Chat_SpamBadge.uppercased())
         case let .emojiStatus(emojiStatus):
             titleCredibilityContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
         }
@@ -952,6 +964,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_FakeAccount.uppercased())
         case .scam:
             titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_ScamAccount.uppercased())
+        case .spam:
+            titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Chat_SpamBadge.uppercased())
         case let .emojiStatus(emojiStatus):
             titleVerifiedContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
         }
@@ -1088,14 +1102,15 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             }
         }
         
-        let activitySize = self.activityNode.updateLayout(CGSize(width: size.width - titleSideInset * 2.0, height: size.height), alignment: .center)
+        let activitySize = self.activityNode.updateLayout(CGSize(width: size.width - titleSideInset * 2.0, height: size.height), alignment: AyuAndroidUI.isEnabled ? .left : .center)
         let titleInfoSpacing: CGFloat = 0.0
         
         var activityFrame = CGRect()
         
         if activitySize.height.isZero {
-            titleFrame = CGRect(origin: CGPoint(x: floor((size.width - titleSize.width) / 2.0), y: floor((size.height - titleSize.height) / 2.0)), size: titleSize)
-            if titleFrame.size.width < size.width {
+            let titleX = AyuAndroidUI.isEnabled ? max(leftIconWidth, 4.0) : floor((size.width - titleSize.width) / 2.0)
+            titleFrame = CGRect(origin: CGPoint(x: titleX, y: floor((size.height - titleSize.height) / 2.0)), size: titleSize)
+            if !AyuAndroidUI.isEnabled && titleFrame.size.width < size.width {
                 titleFrame.origin.x = floor((size.width - titleFrame.width) / 2.0)
             }
             titleTransition.updateFrameAdditive(view: self.titleContainerView, frame: titleFrame)
@@ -1103,18 +1118,28 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
         } else {
             let combinedHeight = titleSize.height + activitySize.height + titleInfoSpacing
             
-            let contentWidth = max(titleSize.width + rightIconWidth, activitySize.width)
-            var contentX = floor((size.width - contentWidth) / 2.0)
-            contentX = max(contentX, 20.0)
-            
-            titleFrame = CGRect(origin: CGPoint(x: contentX + floor((contentWidth - titleSize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
-            
-            titleFrame.origin.x = max(titleFrame.origin.x, leftIconWidth)
-            titleTransition.updateFrameAdditive(view: self.titleContainerView, frame: titleFrame)
-            titleTransition.updateFrameAdditive(node: self.titleTextNode, frame: CGRect(origin: CGPoint(), size: titleFrame.size))
-            
-            activityFrame = CGRect(origin: CGPoint(x: titleFrame.minX + floor((titleFrame.width - activitySize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0) + titleSize.height + titleInfoSpacing), size: activitySize)
-            titleTransition.updateFrameAdditiveToCenter(node: self.activityNode, frame: activityFrame.offsetBy(dx: activitySize.width * 0.5, dy: 0.0))
+            if AyuAndroidUI.isEnabled {
+                let leftX = max(leftIconWidth, 4.0)
+                titleFrame = CGRect(origin: CGPoint(x: leftX, y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
+                titleTransition.updateFrameAdditive(view: self.titleContainerView, frame: titleFrame)
+                titleTransition.updateFrameAdditive(node: self.titleTextNode, frame: CGRect(origin: CGPoint(), size: titleFrame.size))
+                
+                activityFrame = CGRect(origin: CGPoint(x: leftX, y: floor((size.height - combinedHeight) / 2.0) + titleSize.height + titleInfoSpacing), size: activitySize)
+                titleTransition.updateFrameAdditiveToCenter(node: self.activityNode, frame: activityFrame.offsetBy(dx: activitySize.width * 0.5, dy: 0.0))
+            } else {
+                let contentWidth = max(titleSize.width + rightIconWidth, activitySize.width)
+                var contentX = floor((size.width - contentWidth) / 2.0)
+                contentX = max(contentX, 20.0)
+                
+                titleFrame = CGRect(origin: CGPoint(x: contentX + floor((contentWidth - titleSize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
+                
+                titleFrame.origin.x = max(titleFrame.origin.x, leftIconWidth)
+                titleTransition.updateFrameAdditive(view: self.titleContainerView, frame: titleFrame)
+                titleTransition.updateFrameAdditive(node: self.titleTextNode, frame: CGRect(origin: CGPoint(), size: titleFrame.size))
+                
+                activityFrame = CGRect(origin: CGPoint(x: titleFrame.minX + floor((titleFrame.width - activitySize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0) + titleSize.height + titleInfoSpacing), size: activitySize)
+                titleTransition.updateFrameAdditiveToCenter(node: self.activityNode, frame: activityFrame.offsetBy(dx: activitySize.width * 0.5, dy: 0.0))
+            }
         }
         
         if let image = self.titleLeftIconNode.image {

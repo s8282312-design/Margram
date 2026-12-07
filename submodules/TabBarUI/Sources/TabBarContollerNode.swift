@@ -83,7 +83,9 @@ final class TabBarControllerNode: ASDisplayNode {
     private var isUpdateRequested: Bool = false
     private var isChangingSelectedIndex: Bool = false
     
-    func setCurrentController(_ controller: ViewController?) -> () -> Void {
+    /// `isInPlace`: the controller's node is already in the hierarchy beside the previous one's (`insertNeighbourController`,
+    /// after a swipe between tabs) and stays there: inserting it again would take its view out and put it back.
+    func setCurrentController(_ controller: ViewController?, isInPlace: Bool = false) -> () -> Void {
         guard controller !== self.currentController else {
             return {}
         }
@@ -91,10 +93,12 @@ final class TabBarControllerNode: ASDisplayNode {
         let previousNode = self.currentController?.displayNode
         self.currentController = controller
         if let currentControllerNode = self.currentController?.displayNode {
-            if let previousNode {
-                self.insertSubnode(currentControllerNode, aboveSubnode: previousNode)
-            } else {
-                self.insertSubnode(currentControllerNode, at: 0)
+            if !(isInPlace && currentControllerNode.supernode === self) {
+                if let previousNode {
+                    self.insertSubnode(currentControllerNode, aboveSubnode: previousNode)
+                } else {
+                    self.insertSubnode(currentControllerNode, at: 0)
+                }
             }
             if let tabBarView = self.tabBarView.view {
                 self.view.bringSubviewToFront(tabBarView)
@@ -106,6 +110,22 @@ final class TabBarControllerNode: ASDisplayNode {
                 previousNode?.removeFromSupernode()
             }
         }
+    }
+    
+    /// Puts the content of a tab next to the current one into the hierarchy for a swipe between tabs: right above the
+    /// current tab's content (the two are side by side), so under the bar.
+    func insertNeighbourController(_ controller: ViewController) {
+        let neighbourNode = controller.displayNode
+        if let currentNode = self.currentController?.displayNode, currentNode !== neighbourNode, currentNode.supernode === self {
+            self.insertSubnode(neighbourNode, aboveSubnode: currentNode)
+        } else {
+            self.insertSubnode(neighbourNode, at: 0)
+        }
+    }
+    
+    /// The bottom inset the last layout pass gave the current tab; nil before one, and when the tab keeps its own.
+    var currentBottomInset: CGFloat? {
+        return self.layoutResult?.bottomInset
     }
 
     var currentSearchNode: ASDisplayNode? {
@@ -129,7 +149,7 @@ final class TabBarControllerNode: ASDisplayNode {
         self.disabledPressed = disabledPressed
         self.activateSearch = activateSearch
         self.deactivateSearch = deactivateSearch
-        if AyuLegacyUI.isEnabled {
+        if AyuLegacyUI.isEnabled && !AyuAndroidUI.isEnabled {
             self.legacyTabBarNode = TabBarNode(theme: theme, itemSelected: itemSelected, contextAction: contextAction, swipeAction: swipeAction)
         } else {
             self.legacyTabBarNode = nil
@@ -200,7 +220,7 @@ final class TabBarControllerNode: ASDisplayNode {
     /// Where the bar goes in `layout` when it is vertical, nil for the horizontal bar. Every path that lays
     /// out a tab asks this, so they agree on whether the bar's inset applies.
     func sidePlacement(for layout: ContainerViewLayout) -> TabBarSidePlacement? {
-        if self.legacyTabBarNode != nil {
+        if AyuAndroidUI.isEnabled || self.legacyTabBarNode != nil {
             return nil
         }
         return tabBarSidePlacement(layout: layout, itemCount: self.tabBarItems.count)
@@ -212,6 +232,9 @@ final class TabBarControllerNode: ASDisplayNode {
         if let layoutResult = self.layoutResult, layoutResult.params == params {
             return layoutResult.bottomInset
         } else {
+            if case .tablet = params.layout.deviceMetrics.type, self.layoutResult?.params.layout.inputHeight != params.layout.inputHeight {
+                keyboardFrameLog("TabBar inputHeight=\(String(describing: params.layout.inputHeight)) width=\(params.layout.size.width)")
+            }
             let bottomInset = self.updateImpl(params: params, transition: transition)
             self.layoutResult = LayoutResult(params: params, bottomInset: bottomInset)
             return bottomInset
@@ -224,6 +247,9 @@ final class TabBarControllerNode: ASDisplayNode {
     }
     
     func legacyTabBarHeight(layout: ContainerViewLayout) -> CGFloat? {
+        if AyuAndroidUI.isEnabled {
+            return 0.0
+        }
         guard self.legacyTabBarNode != nil else {
             return nil
         }
@@ -283,8 +309,52 @@ final class TabBarControllerNode: ASDisplayNode {
         }
         return layout.size.height - tabBarFrame.minY
     }
+
+    private func updateAndroidImpl(params: Params, transition: ContainedViewLayoutTransition) -> CGFloat? {
+        self.tabBarView.view?.isHidden = true
+        self.tabBarView.view?.accessibilityElementsHidden = true
+        let layout = params.layout
+        var options: ContainerViewLayoutInsetOptions = []
+        if layout.metrics.widthClass == .regular {
+            options.insert(.input)
+        }
+        let bottomInset = layout.insets(options: options).bottom
+        let toolbarHeight: CGFloat = 49.0 + bottomInset
+        let toolbarFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - toolbarHeight), size: CGSize(width: layout.size.width, height: toolbarHeight))
+        if let toolbar = params.toolbar {
+            if let toolbarNode = self.legacyToolbarNode {
+                transition.updateFrame(node: toolbarNode, frame: toolbarFrame)
+                toolbarNode.updateLayout(size: toolbarFrame.size, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, additionalSideInsets: layout.additionalInsets, bottomInset: bottomInset, toolbar: toolbar, transition: transition)
+            } else {
+                let toolbarNode = ToolbarNode(theme: ToolbarTheme(rootControllerTheme: self.theme), displaySeparator: true, left: { [weak self] in
+                    self?.toolbarActionSelected(.left)
+                }, right: { [weak self] in
+                    self?.toolbarActionSelected(.right)
+                }, middle: { [weak self] in
+                    self?.toolbarActionSelected(.middle)
+                })
+                toolbarNode.frame = toolbarFrame
+                toolbarNode.updateLayout(size: toolbarFrame.size, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, additionalSideInsets: layout.additionalInsets, bottomInset: bottomInset, toolbar: toolbar, transition: .immediate)
+                self.addSubnode(toolbarNode)
+                self.legacyToolbarNode = toolbarNode
+                if transition.isAnimated {
+                    toolbarNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                }
+            }
+            return toolbarHeight
+        } else if let toolbarNode = self.legacyToolbarNode {
+            self.legacyToolbarNode = nil
+            transition.updateAlpha(node: toolbarNode, alpha: 0.0, completion: { [weak toolbarNode] _ in
+                toolbarNode?.removeFromSupernode()
+            })
+        }
+        return 0.0
+    }
     
     private func updateImpl(params: Params, transition: ContainedViewLayoutTransition) -> CGFloat? {
+        if AyuAndroidUI.isEnabled {
+            return self.updateAndroidImpl(params: params, transition: transition)
+        }
         if let legacyTabBarNode = self.legacyTabBarNode {
             return self.updateLegacyImpl(params: params, tabBarNode: legacyTabBarNode, transition: transition)
         }
@@ -581,6 +651,12 @@ final class TabBarControllerNode: ASDisplayNode {
     }
     
     func isPointInsideContentArea(point: CGPoint) -> Bool {
+        if AyuAndroidUI.isEnabled {
+            if let toolbarNode = self.legacyToolbarNode {
+                return point.y < toolbarNode.frame.minY
+            }
+            return true
+        }
         if let legacyTabBarNode = self.legacyTabBarNode {
             return point.y < legacyTabBarNode.frame.minY
         }

@@ -278,6 +278,7 @@
 "Ayu.ClearHistory" = "इतिहास साफ़ करें";
 "Ayu.EmptyHistory" = "अभी कोई इतिहास नहीं";
 "Ayu.SaveMedia" = "कैश किए गए मीडिया सहेजें";
+"Ayu.BackgroundDimming" = "पृष्ठभूमि धुंधलापन";
 "Ayu.BeforeEdit" = "संपादन से पहले";
 "Ayu.Deleted" = "हटाया गया";
 "Ayu.ServerPresence" = "सर्वर पर: %@";
@@ -296,6 +297,9 @@
 "Ayu.HistoryInfo" = "केवल चुने हुए चैट। कैश किए फ़ोटो और टेक्स्ट: 30 दिन, अधिकतम 200 रिकॉर्ड। गुप्त और गायब होने वाले संदेश शामिल नहीं हैं।";
 "Ayu.ReadWarning" = "इस संदेश तक चैट पढ़ने की पुष्टि भेजें?";
 "Ayu.ViewWarning" = "देखने की पुष्टि भेजें और गायब होने वाले मीडिया का टाइमर शुरू करें?";
+
+"Ayu.RowOpacity" = "चैट पंक्ति की अपारदर्शिता";
+"Ayu.MediaImportError" = "फ़ाइल आयात नहीं हो सकी। अधिकतम: 100 MB।";
 "Ayu.SilentSending" = "बिना आवाज़ भेजें";
 "Ayu.SilentNever" = "कभी नहीं";
 "Ayu.SilentInGhost" = "घोस्ट मोड में";
@@ -362,6 +366,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "नीचे वीडियो नियंत्रण";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

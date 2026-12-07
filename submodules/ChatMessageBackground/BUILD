@@ -17,6 +17,8 @@ swift_library(
     	"//submodules/TelegramPresentationData:TelegramPresentationData",
     	"//submodules/WallpaperBackgroundNode:WallpaperBackgroundNode",
     	"//submodules/AppBundle:AppBundle",
+        "//Swiftgram/AyuGramEffects:AyuGramEffects",
+        "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
     ],
     visibility = [
         "//visibility:public",

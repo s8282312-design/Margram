@@ -90,11 +90,13 @@ final class LegacyGlassView: UIView {
         let size: CGSize
         let shape: GlassBackgroundView.Shape
         let style: Style
+        let blurScale: CGFloat
         
-        init(size: CGSize, shape: GlassBackgroundView.Shape, style: Style) {
+        init(size: CGSize, shape: GlassBackgroundView.Shape, style: Style, blurScale: CGFloat) {
             self.size = size
             self.shape = shape
             self.style = style
+            self.blurScale = blurScale
         }
     }
     
@@ -126,12 +128,12 @@ final class LegacyGlassView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
-    func update(size: CGSize, cornerRadius: CGFloat, style: Style, transition: ComponentTransition) {
-        self.update(size: size, shape: .roundedRect(cornerRadius: cornerRadius), style: style, transition: transition)
+    func update(size: CGSize, cornerRadius: CGFloat, style: Style, blurScale: CGFloat = 1.0, transition: ComponentTransition) {
+        self.update(size: size, shape: .roundedRect(cornerRadius: cornerRadius), style: style, blurScale: blurScale, transition: transition)
     }
 
-    func update(size: CGSize, shape: GlassBackgroundView.Shape, style: Style, transition: ComponentTransition) {
-        let params = Params(size: size, shape: shape, style: style)
+    func update(size: CGSize, shape: GlassBackgroundView.Shape, style: Style, blurScale: CGFloat = 1.0, transition: ComponentTransition) {
+        let params = Params(size: size, shape: shape, style: style, blurScale: blurScale)
         let previousParams = self.params
         if self.params == params {
             return
@@ -142,7 +144,7 @@ final class LegacyGlassView: UIView {
             return
         }
         
-        if previousParams?.style != style {
+        if previousParams?.style != style || previousParams?.blurScale != blurScale {
             if let blurFilter = CALayer.blur(), let colorMatrixFilter = CALayer.colorMatrix() {
                 switch style {
                 case .clear:
@@ -156,6 +158,9 @@ final class LegacyGlassView: UIView {
                 }
                 if GlassBackgroundView.useFlatImpl {
                     blurFilter.setValue(20.0 as NSNumber, forKey: "inputRadius")
+                }
+                if blurScale < 1.0, let radius = blurFilter.value(forKey: "inputRadius") as? NSNumber {
+                    blurFilter.setValue(NSNumber(value: radius.doubleValue * Double(blurScale)), forKey: "inputRadius")
                 }
                 
                 var matrix: [Float32] = [

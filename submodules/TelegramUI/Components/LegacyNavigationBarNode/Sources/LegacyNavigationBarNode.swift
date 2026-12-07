@@ -704,6 +704,10 @@ public final class LegacyNavigationBarNode: ASDisplayNode, NavigationBar {
         transition.updateAlpha(node: self.stripeNode, alpha: alpha, delay: 0.15)
     }
 
+    public func readaptGlassToBackdrop() {
+        self.setNeedsLayout()
+    }
+
     public func updatePresentationData(_ presentationData: NavigationBarPresentationData, transition: ContainedViewLayoutTransition) {
         if presentationData.theme !== self.presentationData.theme || presentationData.strings !== self.presentationData.strings {
             self.presentationData = presentationData

@@ -8,6 +8,7 @@ import TelegramCore
 
 private class DocumentPickerViewController: UIDocumentPickerViewController {
     var forceDarkTheme = false
+    var retainedDelegate: AnyObject?
     var didDisappear: (() -> Void)?
 
     override func viewDidLoad() {
@@ -154,7 +155,7 @@ private final class LegacyICloudFileController: LegacyController, UIDocumentPick
 
     func pickerDidDisappear() {
         self.pickerPresentation.pickerDidDisappear()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: { [weak self] in
             guard let self, !self.pickerPresentation.isFinished else {
                 return
             }
@@ -169,16 +170,26 @@ private final class LegacyICloudFileController: LegacyController, UIDocumentPick
         }
     }
 
+    private var deliveredURLs = false
+
     private func finish(urls: [URL]) {
-        if self.pickerPresentation.finish() {
-            let resolvedURLs: [URL]
-            if self.shouldCopyPickedURLs && !urls.isEmpty {
-                resolvedURLs = urls.map(copyPickedDocumentToTemp)
-            } else {
-                resolvedURLs = urls
-            }
-            self.completion(resolvedURLs)
+        let first = self.pickerPresentation.finish()
+        if !first && (urls.isEmpty || self.deliveredURLs) {
+            return
         }
+        if !first {
+            Logger.shared.log("LegacyICloudFilePicker", "late pick of \(urls.count) file(s) after the picker was given up, delivering")
+        }
+        if !urls.isEmpty {
+            self.deliveredURLs = true
+        }
+        let resolvedURLs: [URL]
+        if self.shouldCopyPickedURLs && !urls.isEmpty {
+            resolvedURLs = urls.map(copyPickedDocumentToTemp)
+        } else {
+            resolvedURLs = urls
+        }
+        self.completion(resolvedURLs)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -233,6 +244,7 @@ public func legacyICloudFilePicker(theme: PresentationTheme, mode: LegacyICloudF
         legacyController?.pickerDidDisappear()
     }
     controller.delegate = legacyController
+    controller.retainedDelegate = legacyController
     if #available(iOSApplicationExtension 11.0, iOS 11.0, *), hasMultiselection {
         controller.allowsMultipleSelection = true
     }

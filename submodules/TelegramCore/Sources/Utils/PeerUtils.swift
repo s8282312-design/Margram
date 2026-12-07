@@ -7,9 +7,16 @@ public let anonymousSavedMessagesId: Int64 = 2666000
 public extension RestrictionRule {
     // The server may join several platforms with a dash ("ios-android").
     func appliesTo(platform: String, contentSettings: ContentSettings) -> Bool {
+        let ignoreIOS = platform == "ios" && AyuGramSettings.shared.extra.ignoreIOSRestrictions
         return self.platform.split(separator: "-").contains(where: { component in
             let component = String(component)
-            return component == "all" || component == platform || contentSettings.addContentRestrictionReasons.contains(component)
+            if component == "all" {
+                return true
+            }
+            if ignoreIOS && component == "ios" {
+                return false
+            }
+            return component == platform || contentSettings.addContentRestrictionReasons.contains(component)
         })
     }
 }

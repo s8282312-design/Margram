@@ -87,6 +87,8 @@ public final class GlassControlGroupComponent: Component {
     public let minWidth: CGFloat
     public let textHorizontalInset: CGFloat
     public let legacyPlain: Bool
+    /// Blurs what shows through the glass (`GlassBackgroundView.nativeBlurRadius`); clear glass over a busy backdrop.
+    public let glassBlurRadius: CGFloat?
 
     public init(
         theme: PresentationTheme,
@@ -95,7 +97,8 @@ public final class GlassControlGroupComponent: Component {
         items: [Item],
         minWidth: CGFloat,
         textHorizontalInset: CGFloat = 10.0,
-        legacyPlain: Bool = false
+        legacyPlain: Bool = false,
+        glassBlurRadius: CGFloat? = nil
     ) {
         self.theme = theme
         self.preferClearGlass = preferClearGlass
@@ -104,6 +107,7 @@ public final class GlassControlGroupComponent: Component {
         self.minWidth = minWidth
         self.textHorizontalInset = textHorizontalInset
         self.legacyPlain = legacyPlain
+        self.glassBlurRadius = glassBlurRadius
     }
 
     public static func ==(lhs: GlassControlGroupComponent, rhs: GlassControlGroupComponent) -> Bool {
@@ -126,6 +130,9 @@ public final class GlassControlGroupComponent: Component {
             return false
         }
         if lhs.legacyPlain != rhs.legacyPlain {
+            return false
+        }
+        if lhs.glassBlurRadius != rhs.glassBlurRadius {
             return false
         }
         return true
@@ -338,6 +345,7 @@ public final class GlassControlGroupComponent: Component {
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
             
             self.lastGlassParams = (size, tintColor, component.theme.overallDarkAppearance)
+            self.backgroundView.nativeBlurRadius = component.glassBlurRadius
             self.backgroundView.update(size: size, cornerRadius: size.height * 0.5, isDark: component.theme.overallDarkAppearance, tintColor: tintColor, isInteractive: !isPlain, isVisible: !self.isGlassHidden && !isPlain, transition: transition)
             self.backgroundView.isUserInteractionEnabled = isInteractive
             

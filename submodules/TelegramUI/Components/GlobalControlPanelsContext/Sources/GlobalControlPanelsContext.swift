@@ -10,8 +10,33 @@ import Display
 import UndoUI
 import SGSimpleSettings
 import SGStrings
+import AyuSpotify
+
+private let ayuSpotifyPanelDismissedURI = ValuePromise<String?>(nil, ignoreRepeated: true)
 
 public final class GlobalControlPanelsContext {
+    public final class SpotifyPlayback: Equatable {
+        public let uri: String
+        public let title: String
+        public let artist: String
+        public let isPaused: Bool
+
+        public init(uri: String, title: String, artist: String, isPaused: Bool) {
+            self.uri = uri
+            self.title = title
+            self.artist = artist
+            self.isPaused = isPaused
+        }
+
+        public static func ==(lhs: SpotifyPlayback, rhs: SpotifyPlayback) -> Bool {
+            return lhs.uri == rhs.uri && lhs.title == rhs.title && lhs.artist == rhs.artist && lhs.isPaused == rhs.isPaused
+        }
+    }
+
+    public static func ayuDismissSpotifyPanel(uri: String) {
+        ayuSpotifyPanelDismissedURI.set(uri)
+    }
+
     public final class MediaPlayback: Equatable {
         public let version: Int
         public let item: SharedMediaPlaylistItem
@@ -146,17 +171,20 @@ public final class GlobalControlPanelsContext {
         public let liveLocation: LiveLocation?
         public let chatListNotice: ChatListNotice?
         public let groupCall: GroupCall?
+        public let spotifyPlayback: SpotifyPlayback?
 
         public init(
             mediaPlayback: MediaPlayback?,
             liveLocation: LiveLocation?,
             chatListNotice: ChatListNotice?,
-            groupCall: GroupCall?
+            groupCall: GroupCall?,
+            spotifyPlayback: SpotifyPlayback? = nil
         ) {
             self.mediaPlayback = mediaPlayback
             self.liveLocation = liveLocation
             self.chatListNotice = chatListNotice
             self.groupCall = groupCall
+            self.spotifyPlayback = spotifyPlayback
         }
     }
 
@@ -184,6 +212,9 @@ public final class GlobalControlPanelsContext {
         
         var groupCall: GroupCall?
         var currentGroupCallDisposable: Disposable?
+
+        var spotifyPlayback: SpotifyPlayback?
+        var spotifyDisposable: Disposable?
 
         init(queue: Queue, context: AccountContext, mediaPlayback: Bool, liveLocationMode: LiveLocationMode?, groupCalls: EnginePeer.Id?, chatListNotices: Bool) {
             self.queue = queue
@@ -244,6 +275,32 @@ public final class GlobalControlPanelsContext {
                 })
             }
             
+            if mediaPlayback {
+                self.spotifyDisposable = (combineLatest(AyuSpotify.shared.stateSignal, ayuSpotifyPanelDismissedURI.get())
+                |> map { state, dismissedURI -> SpotifyPlayback? in
+                    guard let state, !state.track.isAdvertisement, !state.track.uri.isEmpty else {
+                        return nil
+                    }
+                    if state.isPaused && dismissedURI == state.track.uri {
+                        return nil
+                    }
+                    return SpotifyPlayback(uri: state.track.uri, title: state.track.name, artist: state.track.artist, isPaused: state.isPaused)
+                }
+                |> distinctUntilChanged
+                |> deliverOnMainQueue).start(next: { [weak self] spotifyPlayback in
+                    guard let self else {
+                        return
+                    }
+                    if let spotifyPlayback, !spotifyPlayback.isPaused {
+                        ayuSpotifyPanelDismissedURI.set(nil)
+                    }
+                    if self.spotifyPlayback != spotifyPlayback {
+                        self.spotifyPlayback = spotifyPlayback
+                        self.notifyStateUpdated()
+                    }
+                })
+            }
+
             if let liveLocationMode, let liveLocationManager = context.liveLocationManager {
                 let signal: Signal<([EnginePeer]?, [EngineMessage.Id: EngineMessage]?), NoError>
                 switch liveLocationMode {
@@ -640,6 +697,7 @@ public final class GlobalControlPanelsContext {
             self.liveLocationDisposable?.dispose()
             self.suggestedChatListNoticeDisposable?.dispose()
             self.currentGroupCallDisposable?.dispose()
+            self.spotifyDisposable?.dispose()
         }
         
         private func notifyStateUpdated() {
@@ -666,7 +724,8 @@ public final class GlobalControlPanelsContext {
                     )
                 },
                 chatListNotice: self.chatListNotice,
-                groupCall: self.groupCall
+                groupCall: self.groupCall,
+                spotifyPlayback: self.spotifyPlayback
             )
             self.statePipe.putNext(self.stateValue)
         }

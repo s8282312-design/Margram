@@ -42,6 +42,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PlainButtonComponent",
         "//submodules/Components/BundleIconComponent",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
+        "//Swiftgram/SGStrings",
     ],
     visibility = [
         "//visibility:public",

@@ -112,6 +112,10 @@ public func chatMessageGalleryControllerData(
     if message.id.peerId.namespace == Namespaces.Peer.CloudUser && message.id.namespace != Namespaces.Message.Cloud {
         standalone = true
     }
+    let ayuLocallyDeleted = message.flags.contains(.AyuLocallyDeleted)
+    if ayuLocallyDeleted {
+        standalone = true
+    }
     var candidateMedia = message.effectiveMedia
     if case let .richTextMedia(mediaId) = mediaSubject {
         standalone = true
@@ -325,7 +329,7 @@ public func chatMessageGalleryControllerData(
                     navigationController?.replaceTopController(controller, animated: false, ready: ready)
                 }, baseNavigationController: navigationController, actionInteraction: nil)
                 return .gallery(.single(gallery))
-            } else if message.containsSecretMedia {
+            } else if message.containsSecretMedia && !ayuLocallyDeleted {
                 let gallery = SecretMediaPreviewController(context: context, messageId: message.id)
                 return .secretGallery(gallery)
             } else {

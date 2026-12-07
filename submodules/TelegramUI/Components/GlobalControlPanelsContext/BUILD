@@ -20,6 +20,7 @@ swift_library(
         "//submodules/UndoUI",
         "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
         "//Swiftgram/SGStrings:SGStrings",
+        "//Swiftgram/AyuSpotify:AyuSpotify",
     ],
     visibility = [
         "//visibility:public",

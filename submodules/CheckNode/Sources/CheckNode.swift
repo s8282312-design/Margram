@@ -638,6 +638,9 @@ public class CheckLayer: CALayer {
     }
     
     private static func cornerRadius(for size: CGSize, progress: CGFloat, minCornerRadius: CGFloat) -> CGFloat {
+        if AyuAndroidUI.isEnabled {
+            return 2.0
+        }
         let maxCornerRadius = min(size.width, size.height) / 2.0
         let minCornerRadius = min(minCornerRadius, maxCornerRadius)
         return maxCornerRadius - (maxCornerRadius - minCornerRadius) * progress

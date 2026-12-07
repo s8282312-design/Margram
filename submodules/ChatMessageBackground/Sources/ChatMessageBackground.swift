@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import Display
 import TelegramPresentationData
 import WallpaperBackgroundNode
+import AyuGramEffects
 
 public enum ChatMessageBackgroundMergeType: Equatable {
     case None, Side, Top(side: Bool), Bottom, Both, Extracted
@@ -75,6 +76,17 @@ public class ChatMessageBackground: ASDisplayNode {
 
     private var tearBands: [BubbleTearBand] = []
     private var tearMaskView: BubbleTearMaskView?
+
+    private var ayuGramTheme: PresentationTheme?
+    private var ayuGramIsRegistered = false
+    private var ayuGramGlowView: UIImageView?
+    private var ayuGramGlassHighlightView: UIImageView?
+    private var ayuGramGlassTintView: UIImageView?
+    private var ayuGramGlassBlurView: UIView?
+    private var ayuGramGlassBlurMaskView: UIImageView?
+    private var ayuGramGlassPortal: PortalView?
+    private weak var ayuGramGlassPortalSource: WallpaperBackgroundNode?
+    private var ayuGramGlassFillApplied = false
     
     public var customHighlightColor: UIColor? {
         didSet {
@@ -121,6 +133,25 @@ public class ChatMessageBackground: ASDisplayNode {
             transition.updateFrame(view: imageView, frame: imageFrame)
         }
         transition.updateFrame(node: self.outlineImageNode, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -1.0, dy: -1.0))
+        if let glowView = self.ayuGramGlowView {
+            transition.updateFrame(view: glowView, frame: imageFrame.insetBy(dx: -AyuGramBubbleEffects.glowPadding, dy: -AyuGramBubbleEffects.glowPadding))
+        }
+        if let highlightView = self.ayuGramGlassHighlightView {
+            transition.updateFrame(view: highlightView, frame: imageFrame)
+        }
+        if let tintView = self.ayuGramGlassTintView {
+            transition.updateFrame(view: tintView, frame: imageFrame)
+        }
+        if let blurView = self.ayuGramGlassBlurView {
+            transition.updateFrame(view: blurView, frame: imageFrame)
+            let localFrame = CGRect(origin: CGPoint(), size: imageFrame.size)
+            if let maskView = self.ayuGramGlassBlurMaskView {
+                transition.updateFrame(view: maskView, frame: localFrame)
+            }
+            if let portal = self.ayuGramGlassPortal {
+                transition.updateFrame(view: portal.view, frame: localFrame)
+            }
+        }
         self.updateTearMask(size: size, animation: .None)
     }
 
@@ -132,6 +163,25 @@ public class ChatMessageBackground: ASDisplayNode {
         }
 
         transition.animator.updateFrame(layer: self.outlineImageNode.layer, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -1.0, dy: -1.0), completion: nil)
+        if let glowView = self.ayuGramGlowView {
+            transition.animator.updateFrame(layer: glowView.layer, frame: imageFrame.insetBy(dx: -AyuGramBubbleEffects.glowPadding, dy: -AyuGramBubbleEffects.glowPadding), completion: nil)
+        }
+        if let highlightView = self.ayuGramGlassHighlightView {
+            transition.animator.updateFrame(layer: highlightView.layer, frame: imageFrame, completion: nil)
+        }
+        if let tintView = self.ayuGramGlassTintView {
+            transition.animator.updateFrame(layer: tintView.layer, frame: imageFrame, completion: nil)
+        }
+        if let blurView = self.ayuGramGlassBlurView {
+            transition.animator.updateFrame(layer: blurView.layer, frame: imageFrame, completion: nil)
+            let localFrame = CGRect(origin: CGPoint(), size: imageFrame.size)
+            if let maskView = self.ayuGramGlassBlurMaskView {
+                transition.animator.updateFrame(layer: maskView.layer, frame: localFrame, completion: nil)
+            }
+            if let portal = self.ayuGramGlassPortal {
+                transition.animator.updateFrame(layer: portal.view.layer, frame: localFrame, completion: nil)
+            }
+        }
         self.updateTearMask(size: size, animation: transition)
     }
 
@@ -402,12 +452,20 @@ public class ChatMessageBackground: ASDisplayNode {
         }
         
         self.outlineImageNode.image = outlineImage
+
+        self.ayuGramApplyEffects()
     }
 
     public func animateFrom(sourceView: UIView, transition: CombinedTransition) {
         if transition.isAnimated {
-            self.imageView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+            if let imageView = self.imageView {
+                imageView.layer.animateAlpha(from: 0.0, to: imageView.alpha, duration: 0.1)
+            }
             self.outlineImageNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+            self.ayuGramGlowView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
+            self.ayuGramGlassHighlightView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
+            self.ayuGramGlassTintView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
+            self.ayuGramGlassBlurView?.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
             
             let sourceViewFrame = sourceView.frame
 
@@ -424,6 +482,217 @@ public class ChatMessageBackground: ASDisplayNode {
             transition.animateFrame(layer: self.outlineImageNode.layer, from: sourceViewFrame)
         }
     }
+}
+
+extension ChatMessageBackground: AyuGramBubbleEffectsHost {
+    public func updateAyuGramEffects(theme: PresentationTheme) {
+        self.ayuGramTheme = theme
+        if !self.ayuGramIsRegistered {
+            self.ayuGramIsRegistered = true
+            AyuGramBubbleEffects.register(self)
+        }
+        self.ayuGramApplyEffects()
+    }
+
+    public func ayuGramBubbleEffectsDidChange() {
+        self.ayuGramApplyEffects()
+    }
+
+    fileprivate func ayuGramApplyEffects() {
+        guard let theme = self.ayuGramTheme else {
+            return
+        }
+        let settings = AyuGramEffectsRuntime.settings
+
+        let anyEffect = settings.activeGlassBubbles || settings.activeBubbleGlow
+
+        var isOutgoing = false
+        var mask: UIImage?
+        if anyEffect, let type = self.type, let graphics = self.graphics, self.currentHighlighted != true {
+            switch type {
+            case .none:
+                break
+            case .incoming:
+                mask = bubbleMaskForType(type, graphics: graphics)
+            case .outgoing:
+                isOutgoing = true
+                mask = bubbleMaskForType(type, graphics: graphics)
+            }
+        }
+        let glass = settings.activeGlassBubbles && mask != nil
+        let glow = settings.activeBubbleGlow && isOutgoing && mask != nil
+
+        let imageFrame = self.imageFrame ?? CGRect(origin: CGPoint(), size: self.bounds.size).insetBy(dx: -1.0, dy: -1.0)
+
+        var glowImage: UIImage?
+        if glow, let mask {
+            let components = self.hasWallpaper == true ? theme.chat.message.outgoing.bubble.withWallpaper : theme.chat.message.outgoing.bubble.withoutWallpaper
+            let color = AyuGramBubbleEffects.glowColor(fillColors: components.fill, accentColor: theme.list.itemAccentColor, isDark: theme.overallDarkAppearance)
+            glowImage = AyuGramBubbleEffects.glowImage(mask: mask, color: color)
+        }
+        if let glowImage {
+            let glowView: UIImageView
+            if let current = self.ayuGramGlowView {
+                glowView = current
+            } else {
+                glowView = UIImageView()
+                glowView.isUserInteractionEnabled = false
+                self.ayuGramGlowView = glowView
+                glowView.frame = imageFrame.insetBy(dx: -AyuGramBubbleEffects.glowPadding, dy: -AyuGramBubbleEffects.glowPadding)
+                self.view.insertSubview(glowView, at: 0)
+            }
+            glowView.image = glowImage
+        } else if let glowView = self.ayuGramGlowView {
+            self.ayuGramGlowView = nil
+            glowView.removeFromSuperview()
+        }
+
+        if glass {
+            _ = self.view
+        }
+        let glassStyle: AyuGramWallpaperTint.Glass? = glass ? AyuGramBubbleEffects.glass(wallpaperNode: self.backgroundNode, fallbackIsDark: theme.overallDarkAppearance) : nil
+
+        var highlightImage: UIImage?
+        var tintImage: UIImage?
+        if let mask, let glassStyle {
+            highlightImage = AyuGramBubbleEffects.glassHighlightImage(mask: mask, isDarkWallpaper: glassStyle.isDarkWallpaper)
+            if AyuGramBubbleEffects.glassTinted {
+                tintImage = AyuGramBubbleEffects.glassTintImage(mask: mask)
+            }
+        }
+
+        if let tintImage, let glassStyle {
+            let tintView: UIImageView
+            if let current = self.ayuGramGlassTintView {
+                tintView = current
+            } else {
+                tintView = UIImageView()
+                tintView.isUserInteractionEnabled = false
+                tintView.frame = imageFrame
+                self.ayuGramGlassTintView = tintView
+                if let imageView = self.imageView {
+                    self.view.insertSubview(tintView, aboveSubview: imageView)
+                } else {
+                    self.view.addSubview(tintView)
+                }
+            }
+            tintView.image = tintImage
+            tintView.tintColor = glassStyle.tint
+        } else if let tintView = self.ayuGramGlassTintView {
+            self.ayuGramGlassTintView = nil
+            tintView.removeFromSuperview()
+        }
+
+        if let highlightImage {
+            let highlightView: UIImageView
+            if let current = self.ayuGramGlassHighlightView {
+                highlightView = current
+            } else {
+                highlightView = UIImageView()
+                highlightView.isUserInteractionEnabled = false
+                self.ayuGramGlassHighlightView = highlightView
+                highlightView.frame = imageFrame
+                self.view.addSubview(highlightView)
+            }
+            highlightView.image = highlightImage
+        } else if let highlightView = self.ayuGramGlassHighlightView {
+            self.ayuGramGlassHighlightView = nil
+            highlightView.removeFromSuperview()
+        }
+
+        self.ayuGramUpdateGlassBlur(mask: glass ? mask : nil, frame: imageFrame)
+
+        if glass || glass != self.ayuGramGlassFillApplied {
+            self.ayuGramGlassFillApplied = glass
+            let fillAlpha = glass ? AyuGramBubbleEffects.glassFillAlpha : 1.0
+            if let imageView = self.imageView, imageView.alpha != fillAlpha {
+                imageView.alpha = fillAlpha
+            }
+        }
+
+        self.backdropNode?.setAyuGramGlass(glass)
+    }
+
+    private func ayuGramUpdateGlassBlur(mask: UIImage?, frame: CGRect) {
+        let wantsBlur = mask != nil && self.imageViewImage != nil && self.hasWallpaper == true && AyuGramEffectsRuntime.continuousEffectsAllowed
+        if let portal = self.ayuGramGlassPortal, !wantsBlur || self.ayuGramGlassPortalSource == nil || self.ayuGramGlassPortalSource !== self.backgroundNode {
+            self.ayuGramGlassPortal = nil
+            self.ayuGramGlassPortalSource = nil
+            if let sourceView = portal.sourceView as? PortalSourceView {
+                sourceView.removePortal(view: portal)
+            }
+            portal.view.removeFromSuperview()
+        }
+        guard wantsBlur, let mask, let backgroundNode = self.backgroundNode else {
+            self.ayuGramRemoveGlassBlurView()
+            return
+        }
+        let portal: PortalView
+        if let current = self.ayuGramGlassPortal {
+            portal = current
+            ayuGramUpdateGlassBlurRadius(portal.view.layer)
+        } else if let created = backgroundNode.makeFreeBackground() {
+            portal = created
+            portal.view.isUserInteractionEnabled = false
+            ayuGramUpdateGlassBlurRadius(portal.view.layer)
+            self.ayuGramGlassPortal = portal
+            self.ayuGramGlassPortalSource = backgroundNode
+        } else {
+            self.ayuGramRemoveGlassBlurView()
+            return
+        }
+        let blurView: UIView
+        let maskView: UIImageView
+        if let currentView = self.ayuGramGlassBlurView, let currentMask = self.ayuGramGlassBlurMaskView {
+            blurView = currentView
+            maskView = currentMask
+        } else {
+            blurView = UIView()
+            blurView.isUserInteractionEnabled = false
+            blurView.clipsToBounds = true
+            blurView.frame = frame
+            maskView = UIImageView()
+            maskView.frame = CGRect(origin: CGPoint(), size: frame.size)
+            blurView.mask = maskView
+            self.ayuGramGlassBlurView = blurView
+            self.ayuGramGlassBlurMaskView = maskView
+            if let glowView = self.ayuGramGlowView, glowView.superview === self.view {
+                self.view.insertSubview(blurView, aboveSubview: glowView)
+            } else {
+                self.view.insertSubview(blurView, at: 0)
+            }
+        }
+        if maskView.image !== mask {
+            maskView.image = mask
+        }
+        if portal.view.superview !== blurView {
+            portal.view.frame = CGRect(origin: CGPoint(), size: blurView.bounds.size)
+            blurView.addSubview(portal.view)
+        }
+    }
+
+    private func ayuGramRemoveGlassBlurView() {
+        if let blurView = self.ayuGramGlassBlurView {
+            self.ayuGramGlassBlurView = nil
+            self.ayuGramGlassBlurMaskView = nil
+            blurView.removeFromSuperview()
+        }
+    }
+}
+
+private let ayuGramAppliedBlurRadius = NSMapTable<CALayer, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+
+private func ayuGramUpdateGlassBlurRadius(_ layer: CALayer) {
+    let radius = AyuGramBubbleEffects.glassBlurRadius
+    if let current = ayuGramAppliedBlurRadius.object(forKey: layer), abs(CGFloat(current.doubleValue) - radius) < 0.01 {
+        return
+    }
+    guard let blurFilter = CALayer.blur() else {
+        return
+    }
+    blurFilter.setValue(radius as NSNumber, forKey: "inputRadius")
+    layer.filters = [blurFilter]
+    ayuGramAppliedBlurRadius.setObject(NSNumber(value: Double(radius)), forKey: layer)
 }
 
 public final class ChatMessageShadowNode: ASDisplayNode {
@@ -557,13 +826,35 @@ public func bubbleMaskForType(_ type: ChatMessageBackgroundType, graphics: Princ
     return image
 }
 
+/// A bubble background of one colour, in place of the wallpaper's: `ChatMessageBubbleBackdrop.solidFill`.
+private final class SolidBubbleBackgroundNode: ASDisplayNode, WallpaperBubbleBackgroundNode {
+    var implicitContentUpdate: Bool = true
+
+    init(color: UIColor) {
+        super.init()
+
+        self.isLayerBacked = true
+        self.backgroundColor = color
+    }
+
+    func reloadBindings() {
+    }
+}
+
 public final class ChatMessageBubbleBackdrop: ASDisplayNode {
     public private(set) var backgroundContent: WallpaperBubbleBackgroundNode?
+
+    /// One colour the bubble is painted in instead of the wallpaper's bubble background (its gradient, the wallpaper
+    /// behind a translucent fill): the content's `ChatMessageBubbleContentProperties.bubbleFill`, sdk-v1 §5.1's rule
+    /// for a message widget in a gradient bubble. Applied by the next `setType`; nil, the wallpaper's.
+    public var solidFill: UIColor?
     
     private var currentType: ChatMessageBackgroundType?
     private var currentMaskMode: Bool?
     /// The wallpaper's `hasBubbleBackground` answer `backgroundContent` was built for.
     private var contentDrawsBubble: Bool?
+    /// The `solidFill` `backgroundContent` was built for.
+    private var contentSolidFill: UIColor?
     private var theme: ChatPresentationThemeData?
     private var essentialGraphics: PrincipalThemeEssentialGraphics?
     private weak var backgroundNode: WallpaperBackgroundNode?
@@ -578,6 +869,10 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
     public var maskView: BubbleBackdropMaskView?
     private var fixedMaskMode: Bool?
     private var tearBands: [BubbleTearBand] = []
+
+    private var ayuGramGlassEnabled = false
+    private var ayuGramGlassPortal: PortalView?
+    private weak var ayuGramGlassPortalSource: WallpaperBackgroundNode?
 
     
     public var overrideMask: Bool = false {
@@ -600,6 +895,9 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
             }
             if let backgroundContent = self.backgroundContent {
                 backgroundContent.frame = self.bounds
+            }
+            if let portal = self.ayuGramGlassPortal {
+                portal.view.frame = self.bounds
             }
         }
     }
@@ -684,6 +982,69 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
 
         // Outside the block above on purpose: see `updateContent`.
         self.updateContent(type: type, backgroundNode: backgroundNode, typeUpdated: typeUpdated)
+
+        if self.ayuGramGlassEnabled || self.ayuGramGlassPortal != nil {
+            self.ayuGramApplyGlass()
+        }
+    }
+
+    public func setAyuGramGlass(_ enabled: Bool) {
+        if !enabled && !self.ayuGramGlassEnabled {
+            return
+        }
+        self.ayuGramGlassEnabled = enabled
+        self.ayuGramApplyGlass()
+    }
+
+    private func ayuGramApplyGlass() {
+        let enabled = self.ayuGramGlassEnabled
+
+        if let backgroundContent = self.backgroundContent {
+            let alpha: CGFloat = enabled ? AyuGramBubbleEffects.glassFillAlpha : 1.0
+            if backgroundContent.alpha != alpha {
+                backgroundContent.alpha = alpha
+            }
+        }
+
+        let hasShape: Bool
+        switch self.currentType {
+        case .some(.incoming), .some(.outgoing):
+            hasShape = true
+        default:
+            hasShape = false
+        }
+        let wantsPortal = enabled && hasShape && self.maskView != nil && !self.overrideMask
+
+        if let portal = self.ayuGramGlassPortal, !wantsPortal || self.ayuGramGlassPortalSource == nil || self.ayuGramGlassPortalSource !== self.backgroundNode {
+            self.ayuGramGlassPortal = nil
+            self.ayuGramGlassPortalSource = nil
+            if let sourceView = portal.sourceView as? PortalSourceView {
+                sourceView.removePortal(view: portal)
+            }
+            portal.view.removeFromSuperview()
+        }
+        guard wantsPortal, let backgroundNode = self.backgroundNode else {
+            return
+        }
+        if let portal = self.ayuGramGlassPortal, AyuGramEffectsRuntime.continuousEffectsAllowed {
+            ayuGramUpdateGlassBlurRadius(portal.view.layer)
+        }
+        if self.ayuGramGlassPortal == nil, let portal = backgroundNode.makeFreeBackground() {
+            portal.view.isUserInteractionEnabled = false
+            if AyuGramEffectsRuntime.continuousEffectsAllowed {
+                ayuGramUpdateGlassBlurRadius(portal.view.layer)
+            }
+            self.ayuGramGlassPortal = portal
+            self.ayuGramGlassPortalSource = backgroundNode
+        }
+        if let portal = self.ayuGramGlassPortal {
+            if self.view.subviews.first !== portal.view {
+                self.view.insertSubview(portal.view, at: 0)
+            }
+            if portal.view.frame != self.bounds {
+                portal.view.frame = self.bounds
+            }
+        }
     }
 
     /// Runs on every pass, not only when the type changes, because `ChatMessageBackground.setType`
@@ -702,14 +1063,27 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
         case .outgoing:
             drawsBubble = backgroundNode?.hasBubbleBackground(for: .outgoing) ?? false
         }
-        if !typeUpdated && self.contentDrawsBubble == drawsBubble {
+        let solidFill = self.solidFill
+        if !typeUpdated && self.contentDrawsBubble == drawsBubble && self.contentSolidFill == solidFill {
             return
         }
         self.contentDrawsBubble = drawsBubble
+        self.contentSolidFill = solidFill
 
         if let backgroundContent = self.backgroundContent {
             self.backgroundContent = nil
             backgroundContent.removeFromSupernode()
+        }
+
+        if let solidFill, type != .none {
+            // In mask mode the bubble's mask shapes it, and `ChatMessageBackground` draws no image over it when the
+            // wallpaper draws the bubble (a gradient fill's images are knocked out anyway); without mask mode (a plain
+            // colour wallpaper) the knocked-out image frames it, as it frames the gradient.
+            let backgroundContent = SolidBubbleBackgroundNode(color: solidFill)
+            backgroundContent.frame = self.bounds
+            self.backgroundContent = backgroundContent
+            self.insertSubnode(backgroundContent, at: 0)
+            return
         }
 
         switch type {
@@ -738,6 +1112,9 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
         if let backgroundContent = self.backgroundContent {
             animator.updateFrame(layer: backgroundContent.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: value.size.width, height: value.size.height)), completion: nil)
         }
+        if let portal = self.ayuGramGlassPortal {
+            animator.updateFrame(layer: portal.view.layer, frame: CGRect(origin: CGPoint(), size: value.size), completion: nil)
+        }
         animator.updateFrame(layer: self.layer, frame: value, completion: { _ in
             completion()
         })
@@ -750,6 +1127,9 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
         if let backgroundContent = self.backgroundContent {
             transition.updateFrame(layer: backgroundContent.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: value.size.width, height: value.size.height)))
         }
+        if let portal = self.ayuGramGlassPortal {
+            transition.updateFrame(layer: portal.view.layer, frame: CGRect(origin: CGPoint(), size: value.size))
+        }
         transition.updateFrame(node: self, frame: value, completion: { _ in
             completion()
         })
@@ -761,6 +1141,9 @@ public final class ChatMessageBubbleBackdrop: ASDisplayNode {
         }
         if let backgroundContent = self.backgroundContent {
             transition.updateFrame(layer: backgroundContent.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: value.size.width, height: value.size.height)))
+        }
+        if let portal = self.ayuGramGlassPortal {
+            transition.updateFrame(layer: portal.view.layer, frame: CGRect(origin: CGPoint(), size: value.size))
         }
         transition.updateFrame(layer: self.layer, frame: value, completion: { _ in
             completion()

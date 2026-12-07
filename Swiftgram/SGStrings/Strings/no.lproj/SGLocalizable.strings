@@ -278,6 +278,7 @@
 "Ayu.ClearHistory" = "Tøm historikk";
 "Ayu.EmptyHistory" = "Ingen historikk ennå";
 "Ayu.SaveMedia" = "Lagre hurtigbufrede medier";
+"Ayu.BackgroundDimming" = "Demping av bakgrunn";
 "Ayu.BeforeEdit" = "Før redigering";
 "Ayu.Deleted" = "Slettet";
 "Ayu.ServerPresence" = "På serveren: %@";
@@ -296,6 +297,9 @@
 "Ayu.HistoryInfo" = "Bare valgte chatter. Bufrede bilder og tekst: 30 dager, opptil 200 oppføringer. Ingen hemmelige eller forsvinnende meldinger.";
 "Ayu.ReadWarning" = "Sende lesebekreftelse for chatten frem til denne meldingen?";
 "Ayu.ViewWarning" = "Bekrefte visning og starte tidtakeren for forsvinnende medier?";
+
+"Ayu.RowOpacity" = "Ugjennomsiktighet for chatrader";
+"Ayu.MediaImportError" = "Kan ikke importere filen. Maksimalt 100 MB.";
 "Ayu.SilentSending" = "Send uten lyd";
 "Ayu.SilentNever" = "Aldri";
 "Ayu.SilentInGhost" = "I spøkelsesmodus";
@@ -362,6 +366,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "Videokontroller nederst";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

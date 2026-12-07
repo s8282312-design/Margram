@@ -15,13 +15,15 @@ import SGStrings
 
 private final class AyuGramPluginsArguments {
     let market: () -> Void
+    let toggleTranslate: (Bool) -> Void
     let toggle: (String, Bool) -> Void
     let open: (AyuGramPluginInfo) -> Void
     let installFile: () -> Void
     let installURL: () -> Void
 
-    init(market: @escaping () -> Void, toggle: @escaping (String, Bool) -> Void, open: @escaping (AyuGramPluginInfo) -> Void, installFile: @escaping () -> Void, installURL: @escaping () -> Void) {
+    init(market: @escaping () -> Void, toggleTranslate: @escaping (Bool) -> Void, toggle: @escaping (String, Bool) -> Void, open: @escaping (AyuGramPluginInfo) -> Void, installFile: @escaping () -> Void, installURL: @escaping () -> Void) {
         self.market = market
+        self.toggleTranslate = toggleTranslate
         self.toggle = toggle
         self.open = open
         self.installFile = installFile
@@ -31,6 +33,7 @@ private final class AyuGramPluginsArguments {
 
 private enum AyuGramPluginsEntry: ItemListNodeEntry {
     case market(Int, String, String)
+    case translateDescriptions(Int, String, Bool)
     case marketInfo(Int, String)
     case header(Int, String)
     case plugin(Int, AyuGramPluginInfo)
@@ -41,7 +44,7 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
-        case .market, .marketInfo:
+        case .market, .translateDescriptions, .marketInfo:
             return 0
         case .header, .plugin, .empty:
             return 1
@@ -52,7 +55,7 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
 
     var stableId: Int {
         switch self {
-        case let .market(id, _, _), let .marketInfo(id, _), let .header(id, _), let .plugin(id, _), let .empty(id, _), let .installFile(id, _), let .installURL(id, _), let .footer(id, _):
+        case let .market(id, _, _), let .translateDescriptions(id, _, _), let .marketInfo(id, _), let .header(id, _), let .plugin(id, _), let .empty(id, _), let .installFile(id, _), let .installURL(id, _), let .footer(id, _):
             return id
         }
     }
@@ -65,6 +68,8 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
         switch (lhs, rhs) {
         case let (.market(lId, lText, lLabel), .market(rId, rText, rLabel)):
             return lId == rId && lText == rText && lLabel == rLabel
+        case let (.translateDescriptions(lId, lText, lVal), .translateDescriptions(rId, rText, rVal)):
+            return lId == rId && lText == rText && lVal == rVal
         case let (.marketInfo(lId, lText), .marketInfo(rId, rText)):
             return lId == rId && lText == rText
         case let (.header(lId, lText), .header(rId, rText)):
@@ -88,8 +93,12 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
         let args = arguments as! AyuGramPluginsArguments
         switch self {
         case let .market(_, text, label):
-            return ItemListDisclosureItem(presentationData: presentationData, icon: UIImage(systemName: "bag.fill")?.withTintColor(presentationData.theme.list.itemAccentColor, renderingMode: .alwaysOriginal), title: text, label: label, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("bag.fill", color: AyuGramRowColor.purple), title: text, label: label, sectionId: self.section, style: .blocks, action: {
                 args.market()
+            })
+        case let .translateDescriptions(_, text, value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("character.book.closed.fill", color: AyuGramRowColor.blue), title: text, value: value, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+                args.toggleTranslate(value)
             })
         case let .marketInfo(_, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
@@ -97,7 +106,7 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .plugin(_, info):
             let detail = ([info.version] + (info.author.isEmpty ? [] : [info.author]) + (info.isPython ? ["Python"] : [])).joined(separator: " · ")
-            return ItemListSwitchItem(presentationData: presentationData, title: info.name, text: detail, value: info.enabled, maximumNumberOfLines: 1, sectionId: self.section, style: .blocks, updated: { value in
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: info.name, text: detail, value: info.enabled, maximumNumberOfLines: 1, sectionId: self.section, style: .blocks, updated: { value in
                 args.toggle(info.id, value)
             }, action: {
                 args.open(info)
@@ -105,11 +114,11 @@ private enum AyuGramPluginsEntry: ItemListNodeEntry {
         case let .empty(_, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .installFile(_, text):
-            return ItemListActionItem(presentationData: presentationData, title: text, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("doc.badge.plus", color: AyuGramRowColor.blue), title: text, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: {
                 args.installFile()
             })
         case let .installURL(_, text):
-            return ItemListActionItem(presentationData: presentationData, title: text, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("link", color: AyuGramRowColor.teal), title: text, label: "", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: {
                 args.installURL()
             })
         case let .footer(_, text):
@@ -138,8 +147,85 @@ final class AyuGramPluginPickerDelegate: NSObject, UIDocumentPickerDelegate {
     }
 }
 
-private func ayuGramPluginPermissionTitle(_ permission: String, locale: String) -> String {
+func ayuGramPluginPermissionTitle(_ permission: String, locale: String) -> String {
     return i18n("Ayu.Plugins.Perm." + permission, locale)
+}
+
+func ayuGramPluginPermissionSymbol(_ permission: String) -> String {
+    switch permission {
+    case "messages.read":
+        return "bubble.left.fill"
+    case "messages.send":
+        return "paperplane.fill"
+    case "messages.intercept":
+        return "slider.horizontal.3"
+    case "account.basic":
+        return "person.crop.circle.fill"
+    case "ui.inject":
+        return "rectangle.3.group.fill"
+    case "network.client":
+        return "globe"
+    case "notifications":
+        return "bell.fill"
+    case "translate":
+        return "character.book.closed.fill"
+    default:
+        return "lock.shield.fill"
+    }
+}
+
+func ayuGramOpenPluginSheet(context: AccountContext, info: AyuGramPluginInfo, present: @escaping (ViewController) -> Void, push: ((ViewController) -> Void)? = nil) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let locale = presentationData.strings.baseLanguageCode
+    let sheet = ActionSheetController(presentationData: presentationData)
+    var items: [ActionSheetItem] = []
+    var description: [String] = [info.name + " " + info.version]
+    if !info.description.isEmpty {
+        description.append(info.description)
+    }
+    if info.isPython {
+        description.append(i18n("Ayu.Py.InstallKind", locale))
+    } else if !info.permissions.isEmpty {
+        description.append(info.permissions.map { ayuGramPluginPermissionTitle($0, locale: locale) }.joined(separator: ", "))
+    }
+    items.append(ActionSheetTextItem(title: description.joined(separator: "\n")))
+    if info.enabled && info.isPython && AyuGramPluginManager.shared.pluginHasSettings(info.id) {
+        items.append(ActionSheetButtonItem(title: i18n("Ayu.Py.Settings", locale), color: .accent, action: { [weak sheet] in
+            sheet?.dismissAnimated()
+            let controller = ayuGramPythonSettingsController(context: context, pluginId: info.id, title: info.name)
+            if let push {
+                push(controller)
+            } else {
+                present(controller)
+            }
+        }))
+    }
+    items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Log", locale), color: .accent, action: { [weak sheet] in
+        sheet?.dismissAnimated()
+        let log = AyuGramPluginManager.shared.log(info.id)
+        let text = log.isEmpty ? i18n("Ayu.Plugins.LogEmpty", locale) : log.suffix(40).joined(separator: "\n")
+        present(textAlertController(context: context, title: info.name, text: text, actions: [
+            TextAlertAction(type: .genericAction, title: i18n("Ayu.AICopy", locale), action: {
+                UIPasteboard.general.string = log.joined(separator: "\n")
+            }),
+            TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+        ]))
+    }))
+    if info.enabled {
+        items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Reload", locale), color: .accent, action: { [weak sheet] in
+            sheet?.dismissAnimated()
+            AyuGramPluginManager.shared.reload(info.id)
+        }))
+    }
+    items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Delete", locale), color: .destructive, action: { [weak sheet] in
+        sheet?.dismissAnimated()
+        AyuGramPluginManager.shared.remove(info.id)
+    }))
+    sheet.setItemGroups([
+        ActionSheetItemGroup(items: items),
+        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, action: { [weak sheet] in sheet?.dismissAnimated() })])
+    ])
+    present(sheet)
 }
 
 public func ayuGramPresentPluginInstall(context: AccountContext, package: AyuGramPluginPackage, notice: String? = nil, present: @escaping (ViewController) -> Void, completion: (() -> Void)? = nil) {
@@ -229,6 +315,8 @@ public func ayuGramPluginsController(context: AccountContext) -> ViewController 
     var pushImpl: ((ViewController) -> Void)?
     let arguments = AyuGramPluginsArguments(market: {
         marketImpl?()
+    }, toggleTranslate: { value in
+        AyuGramPluginTranslator.enabled = value
     }, toggle: { id, value in
         AyuGramPluginManager.shared.setEnabled(id, value)
     }, open: { info in
@@ -251,7 +339,8 @@ public func ayuGramPluginsController(context: AccountContext) -> ViewController 
     |> map { presentationData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let locale = presentationData.strings.baseLanguageCode
         var entries: [AyuGramPluginsEntry] = []
-        entries.append(.market(-2, i18n("Ayu.Market.Title", locale), ""))
+        entries.append(.market(-3, i18n("Ayu.Market.Title", locale), ""))
+        entries.append(.translateDescriptions(-2, i18n("Ayu.Plugins.TranslateDescriptions", locale), AyuGramPluginTranslator.enabled))
         entries.append(.marketInfo(-1, i18n("Ayu.Market.EntryInfo", locale)))
         entries.append(.header(0, i18n("Ayu.Plugins.Installed", locale)))
         let plugins = AyuGramPluginManager.shared.plugins.sorted(by: { $0.installedAt < $1.installedAt })
@@ -320,52 +409,11 @@ public func ayuGramPluginsController(context: AccountContext) -> ViewController 
         }))
     }
     openImpl = { info in
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let locale = presentationData.strings.baseLanguageCode
-        let sheet = ActionSheetController(presentationData: presentationData)
-        var items: [ActionSheetItem] = []
-        var description: [String] = [info.name + " " + info.version]
-        if !info.description.isEmpty {
-            description.append(info.description)
-        }
-        if info.isPython {
-            description.append(i18n("Ayu.Py.InstallKind", locale))
-        } else if !info.permissions.isEmpty {
-            description.append(info.permissions.map { ayuGramPluginPermissionTitle($0, locale: locale) }.joined(separator: ", "))
-        }
-        items.append(ActionSheetTextItem(title: description.joined(separator: "\n")))
-        if info.enabled && info.isPython && AyuGramPluginManager.shared.pluginHasSettings(info.id) {
-            items.append(ActionSheetButtonItem(title: i18n("Ayu.Py.Settings", locale), color: .accent, action: { [weak sheet] in
-                sheet?.dismissAnimated()
-                pushImpl?(ayuGramPythonSettingsController(context: context, pluginId: info.id, title: info.name))
-            }))
-        }
-        items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Log", locale), color: .accent, action: { [weak sheet] in
-            sheet?.dismissAnimated()
-            let log = AyuGramPluginManager.shared.log(info.id)
-            let text = log.isEmpty ? i18n("Ayu.Plugins.LogEmpty", locale) : log.suffix(40).joined(separator: "\n")
-            presentImpl?(textAlertController(context: context, title: info.name, text: text, actions: [
-                TextAlertAction(type: .genericAction, title: i18n("Ayu.AICopy", locale), action: {
-                    UIPasteboard.general.string = log.joined(separator: "\n")
-                }),
-                TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-            ]))
-        }))
-        if info.enabled {
-            items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Reload", locale), color: .accent, action: { [weak sheet] in
-                sheet?.dismissAnimated()
-                AyuGramPluginManager.shared.reload(info.id)
-            }))
-        }
-        items.append(ActionSheetButtonItem(title: i18n("Ayu.Plugins.Delete", locale), color: .destructive, action: { [weak sheet] in
-            sheet?.dismissAnimated()
-            AyuGramPluginManager.shared.remove(info.id)
-        }))
-        sheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, action: { [weak sheet] in sheet?.dismissAnimated() })])
-        ])
-        presentImpl?(sheet)
+        ayuGramOpenPluginSheet(context: context, info: info, present: { next in
+            presentImpl?(next)
+        }, push: { next in
+            pushImpl?(next)
+        })
     }
     return controller
 }

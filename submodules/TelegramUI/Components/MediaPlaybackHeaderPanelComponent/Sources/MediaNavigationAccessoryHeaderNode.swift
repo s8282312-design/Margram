@@ -14,6 +14,7 @@ import ContextUI
 import TelegramNotices
 import TooltipUI
 import SliderContextItem
+import SGSimpleSettings
 
 private let titleFont = Font.regular(12.0)
 private let subtitleFont = Font.regular(10.0)
@@ -140,7 +141,7 @@ private func generateMaskImage(color: UIColor) -> UIImage? {
     })
 }
 
-public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollViewDelegate {
+public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollViewDelegate, UIGestureRecognizerDelegate {
     private let context: AccountContext
     private var theme: PresentationTheme
     private var strings: PresentationStrings
@@ -174,8 +175,10 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
     }
     
     private var tapRecognizer: UITapGestureRecognizer?
+    private var longPressRecognizer: UILongPressGestureRecognizer?
     
     public var tapAction: (() -> Void)?
+    public var longPressAction: (() -> Void)?
     public var close: (() -> Void)?
     public var setRate: ((AudioPlaybackRate, MediaNavigationAccessoryPanel.ChangeType) -> Void)?
     public var togglePlayPause: (() -> Void)?
@@ -281,6 +284,15 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         self.scrollNode.addSubnode(self.nextItemNode)
         
         self.addSubnode(self.accessibilityAreaNode)
+        // The title opens the player, as the panel's tap does.
+        self.accessibilityAreaNode.accessibilityTraits = [.button]
+        self.accessibilityAreaNode.activate = { [weak self] in
+            guard let self, let tapAction = self.tapAction else {
+                return false
+            }
+            tapAction()
+            return true
+        }
         
         self.actionButton.addSubnode(self.playPauseIconNode)
         
@@ -356,6 +368,12 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
         self.tapRecognizer = tapRecognizer
         self.view.addGestureRecognizer(tapRecognizer)
+
+        let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
+        longPressRecognizer.minimumPressDuration = 0.35
+        longPressRecognizer.delegate = self
+        self.longPressRecognizer = longPressRecognizer
+        self.view.addGestureRecognizer(longPressRecognizer)
     }
     
     public func updatePresentationData(_ presentationData: PresentationData) {
@@ -605,6 +623,36 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         if case .ended = recognizer.state {
             self.tapAction?()
         }
+    }
+
+    @objc public func longPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+        if case .began = recognizer.state {
+            guard AyuGramSettings.shared.extra.musicIsland, let longPressAction = self.longPressAction else {
+                return
+            }
+            let feedback = UIImpactFeedbackGenerator(style: .medium)
+            feedback.impactOccurred()
+            longPressAction()
+        }
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === self.longPressRecognizer {
+            guard self.longPressAction != nil, AyuGramSettings.shared.extra.musicIsland else {
+                return false
+            }
+            let location = touch.location(in: self.view)
+            if self.actionButton.frame.insetBy(dx: -8.0, dy: -8.0).contains(location) {
+                return false
+            }
+            if self.closeButton.frame.insetBy(dx: -8.0, dy: -8.0).contains(location) {
+                return false
+            }
+            if !self.rateButton.isHidden && self.rateButton.frame.insetBy(dx: -8.0, dy: -8.0).contains(location) {
+                return false
+            }
+        }
+        return true
     }
 }
 

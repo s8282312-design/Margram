@@ -48,6 +48,7 @@ swift_library(
         "//submodules/TelegramUI/Components/SaveProgressScreen:SaveProgressScreen",
         "//submodules/TelegramUI/Components/Gifts/GiftViewScreen:GiftViewScreen",
         "//Swiftgram/AyuGramProfileExtras:AyuGramProfileExtras",
+        "//Swiftgram/AyuSpotify:AyuSpotify",
     ],
     visibility = [
         "//visibility:public",

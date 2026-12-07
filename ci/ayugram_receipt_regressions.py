@@ -81,7 +81,7 @@ for pending in [false, true] {
     t.pending = [id, otherId]
     ayuConsumeMentionLocally(transaction: t, id: id)
     let result = t.stored!
-    precondition(!result.tags.contains(.unseenPersonalMessage) && result.tags.contains(.other))
+    precondition(result.tags.contains(.unseenPersonalMessage) && result.tags.contains(.other), "Tags are left to the counters")
     let mention = result.attributes[1] as! ConsumablePersonalMentionMessageAttribute
     precondition(mention.consumed && !mention.pending, "Visible mentions, including stale pending ones, clear locally")
     precondition(result.attributes[0] === lifetime && lifetime.countdownBeginTime == nil, "Never consume timed media")

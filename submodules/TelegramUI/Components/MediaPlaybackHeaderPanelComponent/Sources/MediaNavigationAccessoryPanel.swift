@@ -20,6 +20,7 @@ public final class MediaNavigationAccessoryPanel: ASDisplayNode {
     public var setRate: ((AudioPlaybackRate, ChangeType) -> Void)?
     public var togglePlayPause: (() -> Void)?
     public var tapAction: (() -> Void)?
+    public var longPressAction: (() -> Void)?
     public var playPrevious: (() -> Void)?
     public var playNext: (() -> Void)?
     
@@ -51,6 +52,11 @@ public final class MediaNavigationAccessoryPanel: ASDisplayNode {
         self.containerNode.headerNode.tapAction = { [weak self] in
             if let strongSelf = self, let tapAction = strongSelf.tapAction {
                 tapAction()
+            }
+        }
+        self.containerNode.headerNode.longPressAction = { [weak self] in
+            if let strongSelf = self, let longPressAction = strongSelf.longPressAction {
+                longPressAction()
             }
         }
         self.containerNode.headerNode.playPrevious = { [weak self] in

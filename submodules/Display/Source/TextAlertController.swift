@@ -323,7 +323,12 @@ public final class TextAlertContentNode: AlertContentNode {
         self._dismissOnOutsideTap = dismissOnOutsideTap
         if let title = title {
             let titleNode = ImmediateTextNode()
-            titleNode.attributedText = title
+            if AyuAndroidUI.isEnabled {
+                titleNode.attributedText = NSAttributedString(string: title.string, font: Font.semibold(22.0), textColor: theme.primaryColor)
+                titleNode.textAlignment = .left
+            } else {
+                titleNode.attributedText = title
+            }
             titleNode.displaysAsynchronously = false
             titleNode.isUserInteractionEnabled = false
             titleNode.maximumNumberOfLines = 4
@@ -338,7 +343,12 @@ public final class TextAlertContentNode: AlertContentNode {
         
         self.textNode = ImmediateTextNode()
         self.textNode.maximumNumberOfLines = 0
-        self.textNode.attributedText = text
+        if AyuAndroidUI.isEnabled {
+            self.textNode.attributedText = NSAttributedString(string: text.string, font: Font.regular(15.0), textColor: theme.primaryColor.withAlphaComponent(0.7))
+            self.textNode.textAlignment = .left
+        } else {
+            self.textNode.attributedText = text
+        }
         self.textNode.displaysAsynchronously = false
         self.textNode.isLayerBacked = false
         self.textNode.isAccessibilityElement = false
@@ -380,6 +390,14 @@ public final class TextAlertContentNode: AlertContentNode {
         
         super.init()
         
+        if AyuAndroidUI.isEnabled {
+            self.layer.cornerRadius = 28.0
+            self.clipsToBounds = true
+            self.actionNodesSeparator.isHidden = true
+            for separator in self.actionVerticalSeparators {
+                separator.isHidden = true
+            }
+        }
         if let titleNode = self.titleNode {
             self.addSubnode(titleNode)
         }
@@ -479,6 +497,58 @@ public final class TextAlertContentNode: AlertContentNode {
     
     override public func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
         self.validLayout = size
+        if AyuAndroidUI.isEnabled {
+            let dialogWidth = min(312.0, max(240.0, size.width - 48.0))
+            let pad: CGFloat = 24.0
+            let contentWidth = dialogWidth - pad * 2.0
+
+            var y: CGFloat = pad
+            if let titleNode = self.titleNode {
+                let titleSize = titleNode.updateLayout(CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude))
+                transition.updateFrame(node: titleNode, frame: CGRect(x: pad, y: y, width: titleSize.width, height: titleSize.height))
+                y += titleSize.height + 16.0
+            }
+
+            let textSize = self.textNode.updateLayout(CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude))
+            let textFrame = CGRect(x: pad, y: y, width: textSize.width, height: textSize.height)
+            transition.updateFrame(node: self.textNode, frame: textFrame)
+            self.textAccessibilityNode.frame = textFrame
+            y += textSize.height + 24.0
+
+            let buttonHeight: CGFloat = 40.0
+            let buttonSpacing: CGFloat = 8.0
+            var measuredWidths: [CGFloat] = []
+            var totalRowWidth: CGFloat = 0.0
+            for actionNode in self.actionNodes {
+                let tSize = actionNode.titleNode.updateLayout(CGSize(width: contentWidth - 24.0, height: buttonHeight))
+                let w = ceil(tSize.width) + 24.0
+                measuredWidths.append(w)
+                totalRowWidth += w
+            }
+            if !measuredWidths.isEmpty {
+                totalRowWidth += CGFloat(measuredWidths.count - 1) * buttonSpacing
+            }
+
+            if totalRowWidth <= contentWidth {
+                var x = dialogWidth - pad
+                for (index, actionNode) in self.actionNodes.enumerated().reversed() {
+                    let w = measuredWidths[index]
+                    x -= w
+                    transition.updateFrame(node: actionNode, frame: CGRect(x: x, y: y, width: w, height: buttonHeight))
+                    x -= buttonSpacing
+                }
+                y += buttonHeight + pad
+            } else {
+                for (index, actionNode) in self.actionNodes.enumerated() {
+                    let w = min(contentWidth, measuredWidths[index])
+                    transition.updateFrame(node: actionNode, frame: CGRect(x: dialogWidth - pad - w, y: y, width: w, height: buttonHeight))
+                    y += buttonHeight + 4.0
+                }
+                y += pad - 4.0
+            }
+
+            return CGSize(width: dialogWidth, height: y)
+        }
         
         let insets = UIEdgeInsets(top: 18.0, left: 18.0, bottom: 18.0, right: 18.0)
         

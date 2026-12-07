@@ -671,7 +671,7 @@ public final class AyuGramProfileBubblesView: UIView {
     }
 
     private static var heatStopsMotion: Bool {
-        return !AyuGramThermalBudget.allowsDecorativeMotion
+        return AyuGramThermalBudget.tier == .critical
     }
 
     private var isSettled: Bool {

@@ -110,9 +110,7 @@ func ayuConsumeMentionLocally(transaction: Transaction, id: MessageId) {
                 attributes[j] = ConsumablePersonalMentionMessageAttribute(consumed: true, pending: false)
             }
         }
-        var tags = currentMessage.tags
-        tags.remove(.unseenPersonalMessage)
-        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
     })
     transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id, action: nil)
 }
@@ -167,9 +165,10 @@ private func ayuReportRead(postbox: Postbox, network: Network, stateManager: Acc
                 } else {
                     let _ = transaction.applyInteractiveReadMaxIndex(message.index, synchronize: false)
                 }
-                for index in transaction.getMessageIndicesWithTag(peerId: messageId.peerId, threadId: threadId, namespace: messageId.namespace, tag: .unseenPersonalMessage) where index.id.id <= messageId.id {
-                    ayuConsumeMentionLocally(transaction: transaction, id: index.id)
-                    ayuDeferMentionRead(transaction: transaction, id: index.id)
+                for id in transaction.getMessageCounterMembers(MessageCounterKey(peerId: messageId.peerId, threadId: threadId, kind: .mention), from: 0, limit: 0) where id <= messageId.id {
+                    let mentionId = MessageId(peerId: messageId.peerId, namespace: messageId.namespace, id: id)
+                    ayuConsumeMentionLocally(transaction: transaction, id: mentionId)
+                    ayuDeferMentionRead(transaction: transaction, id: mentionId)
                 }
                 return true
             }

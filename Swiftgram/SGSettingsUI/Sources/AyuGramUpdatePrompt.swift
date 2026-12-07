@@ -22,10 +22,16 @@ func ayuGramOpenLink(context: AccountContext, url: String) {
 func ayuGramOpenDeveloper(context: AccountContext) {
     let peerId = EnginePeer.Id(AyuGramUpdates.developerId)
     let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)) |> deliverOnMainQueue).startStandalone(next: { peer in
-        if let peer, let profile = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-            (context.sharedContext.mainWindow?.viewController as? NavigationController)?.pushViewController(profile)
-        } else {
+        guard let peer else {
             ayuGramOpenLink(context: context, url: "https://t.me/@id\(AyuGramUpdates.developerId)")
+            return
+        }
+        Task { @MainActor in
+            if let profile = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
+                (context.sharedContext.mainWindow?.viewController as? NavigationController)?.pushViewController(profile)
+            } else {
+                ayuGramOpenLink(context: context, url: "https://t.me/@id\(AyuGramUpdates.developerId)")
+            }
         }
     })
 }

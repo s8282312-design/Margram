@@ -372,6 +372,7 @@
 "Ayu.ClearHistory" = "履歴を消去";
 "Ayu.EmptyHistory" = "履歴はまだありません";
 "Ayu.SaveMedia" = "キャッシュ済みメディアを保存";
+"Ayu.BackgroundDimming" = "背景の暗さ";
 "Ayu.BeforeEdit" = "編集前";
 "Ayu.Deleted" = "削除済み";
 "Ayu.ServerPresence" = "サーバー上：%@";
@@ -390,6 +391,9 @@
 "Ayu.HistoryInfo" = "選択したチャットのみ。キャッシュされた写真とテキストを30日間、最大200件保存。秘密・消えるメッセージは対象外。";
 "Ayu.ReadWarning" = "このメッセージまでの既読通知を送信しますか？";
 "Ayu.ViewWarning" = "閲覧通知を送信し、消えるメディアのタイマーを開始しますか？";
+
+"Ayu.RowOpacity" = "チャット行の不透明度";
+"Ayu.MediaImportError" = "ファイルを読み込めません。最大100 MBです。";
 "Ayu.SilentSending" = "サウンドなしで送信";
 "Ayu.SilentNever" = "しない";
 "Ayu.SilentInGhost" = "ゴーストモード中";
@@ -456,6 +460,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "下部の動画コントロール";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

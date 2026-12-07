@@ -34,6 +34,7 @@ import SolidRoundedButtonNode
 import UrlHandling
 import GlassControls
 import ContextUI
+import VideoPlaybackControlsComponent
 import ComponentFlow
 import ComponentDisplayAdapters
 import EdgeEffect
@@ -156,6 +157,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     private var buttonNode: SolidRoundedButtonNode?
     private var buttonIconNode: ASImageNode?
     private let buttonPanel = ComponentView<Empty>()
+    private let playbackButtonPanel = ComponentView<Empty>()
     
     private var textSelectionNode: TextSelectionNode?
     
@@ -216,6 +218,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     
     var performAction: ((GalleryControllerInteractionTapAction) -> Void)?
     var openActionOptions: ((GalleryControllerInteractionTapAction, EngineRawMessage) -> Void)?
+    /// The long-pressed caption entity's centre, in window coordinates, set just before `openActionOptions`;
+    /// `GalleryController` takes it (once) to anchor the entity's menu.
+    var pendingActionOptionsLocation: CGPoint?
     
     private var isAd: Bool {
         if self.currentMessage?.adAttribute != nil {
@@ -305,6 +310,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                         }
                         self.statusButtonNode.isHidden = true
                         self.statusNode.isHidden = true
+                }
+                if sgVideoControlsInFooterEnabled {
+                    self.requestLayout?(.animated(duration: 0.2, curve: .easeInOut))
                 }
             }
         }
@@ -480,6 +488,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
         self.textNode.longTapAttributeAction = { [weak self] attributes, index in
             if let strongSelf = self, let action = strongSelf.actionForAttributes(attributes, index), let message = strongSelf.currentMessage {
+                strongSelf.pendingActionOptionsLocation = strongSelf.actionOptionsLocation(attributes: attributes, index: index)
                 strongSelf.openActionOptions?(action, message)
             } else {
                 
@@ -524,7 +533,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 let theme = defaultDarkPresentationTheme
                 let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>) = (self.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), self.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) })
                 
-                let shareController = self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .text(text.string), externalShare: true, immediateExternalShare: false, updatedPresentationData: updatedPresentationData))
+                let shareController = self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .text(text.string), externalShare: true, updatedPresentationData: updatedPresentationData))
 
                 self.controllerInteraction?.presentController(shareController, nil)
             case .lookup:
@@ -816,6 +825,27 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
         
         return result
+    }
+    
+    private func actionOptionsLocation(attributes: [NSAttributedString.Key: Any], index: Int) -> CGPoint {
+        let names = [
+            TelegramTextAttributes.URL,
+            TelegramTextAttributes.PeerMention,
+            TelegramTextAttributes.PeerTextMention,
+            TelegramTextAttributes.BotCommand,
+            TelegramTextAttributes.Hashtag,
+            TelegramTextAttributes.Timecode
+        ]
+        for name in names where attributes[NSAttributedString.Key(rawValue: name)] != nil {
+            if let rects = self.textNode.attributeRects(name: name, at: index), var rect = rects.first {
+                for other in rects.dropFirst() {
+                    rect = rect.union(other)
+                }
+                return self.textNode.view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+            }
+        }
+        let bounds = self.textNode.bounds
+        return self.textNode.view.convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
     }
     
     private func actionForAttributes(_ attributes: [NSAttributedString.Key: Any], _ index: Int) -> GalleryControllerInteractionTapAction? {
@@ -1420,6 +1450,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         var leftControlItems: [GlassControlGroupComponent.Item] = []
         var rightControlItems: [GlassControlGroupComponent.Item] = []
         var centerControlItems: [GlassControlGroupComponent.Item] = []
+        let sgVideoControlsInFooter = sgVideoControlsInFooterEnabled
         
         if let buttonsState = self.buttonsState {
             if buttonsState.displayActionButton {
@@ -1435,7 +1466,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                     accessibilityLabel: self.strings.Gallery_VoiceOver_Share
                 ))
             }
-            if buttonsState.displayPictureInPictureButton {
+            if !sgVideoControlsInFooter && buttonsState.displayPictureInPictureButton {
                 centerControlItems.append(GlassControlGroupComponent.Item(
                     id: AnyHashable("pip"),
                     content: .icon("Media Gallery/PictureInPictureButton"),
@@ -1448,7 +1479,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                     accessibilityLabel: self.strings.Gallery_VoiceOver_PictureInPicture
                 ))
             }
-            if let settingsButtonState = buttonsState.settingsButtonState {
+            if !sgVideoControlsInFooter || !buttonsState.displayDeleteButton, let settingsButtonState = buttonsState.settingsButtonState {
                 centerControlItems.append(GlassControlGroupComponent.Item(
                     id: AnyHashable("settings"),
                     content: .customIcon(id: AnyHashable("settings"), component: AnyComponent(SettingsNavigationIconComponent(
@@ -1508,7 +1539,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                     accessibilityLabel: self.strings.Gallery_VoiceOver_Stickers
                 ))
             }
-            if buttonsState.displayFullscreenButton && !metrics.isTablet {
+            if !sgVideoControlsInFooter && buttonsState.displayFullscreenButton && !metrics.isTablet {
                 centerControlItems.append(GlassControlGroupComponent.Item(
                     id: AnyHashable("fullscreen"),
                     content: .icon(isLandscape ? "Chat/Context Menu/Collapse" : "Chat/Context Menu/Expand"),
@@ -1540,7 +1571,36 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             rightControlItems = centerControlItems
             centerControlItems = []
         }
-        
+
+        let sgPlaybackControlsVisible = sgVideoControlsInFooterEnabled && (!self.playbackControlButton.isHidden || self.hasSeekControls)
+        var sgPlaybackPanelSize = CGSize()
+        if sgPlaybackControlsVisible {
+            sgPlaybackPanelSize = self.playbackButtonPanel.update(
+                transition: ComponentTransition(transition),
+                component: AnyComponent(VideoPlaybackControlsComponent(
+                    layoutParams: .init(sideButtonSize: 44.0, centerButtonSize: 44.0, spacing: 12.0),
+                    isVisible: true,
+                    isPlaying: !self.currentIsPaused,
+                    displaySeekControls: self.hasSeekControls,
+                    togglePlayback: { [weak self] in self?.playbackControlPressed() },
+                    seek: { [weak self] isForward in
+                        guard let self else {
+                            return
+                        }
+                        if isForward {
+                            self.forwardButtonPressed()
+                        } else {
+                            self.backwardButtonPressed()
+                        }
+                    },
+                    isFooter: true,
+                    accessibilityStrings: self.strings
+                )),
+                environment: {},
+                containerSize: CGSize(width: size.width - buttonPanelInsets.left - buttonPanelInsets.right, height: 44.0)
+            )
+        }
+
         if let button = self.ayuViewButton {
             panelHeight += 52.0
             let buttonWidth = min(380.0, width - leftInset - rightInset - 32.0)
@@ -1577,6 +1637,15 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 self.contentNode.view.addSubview(buttonPanelView)
             }
             ComponentTransition(transition).setFrame(view: buttonPanelView, frame: buttonPanelFrame)
+        }
+
+        if sgPlaybackControlsVisible, let buttonPanelView = self.buttonPanel.view as? GlassControlPanelComponent.View, let sgPlaybackPanelView = self.playbackButtonPanel.view {
+            if sgPlaybackPanelView.superview !== buttonPanelView.glassContentView {
+                buttonPanelView.glassContentView.addSubview(sgPlaybackPanelView)
+            }
+            ComponentTransition(transition).setFrame(view: sgPlaybackPanelView, frame: CGRect(origin: CGPoint(x: floor((buttonPanelSize.width - sgPlaybackPanelSize.width) * 0.5), y: 0.0), size: sgPlaybackPanelSize))
+        } else if let sgPlaybackPanelView = self.playbackButtonPanel.view {
+            sgPlaybackPanelView.removeFromSuperview()
         }
 
         if let image = self.backwardButton.backgroundIconNode.image {
@@ -1652,6 +1721,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         if let buttonPanelView = self.buttonPanel.view {
             buttonPanelView.alpha = 1.0
         }
+        if let sgPlaybackButtonPanelView = self.playbackButtonPanel.view {
+            sgPlaybackButtonPanelView.alpha = 1.0
+        }
         
         self.backwardButton.alpha = self.hasSeekControls ? 1.0 : 0.0
         self.forwardButton.alpha = self.hasSeekControls ? 1.0 : 0.0
@@ -1681,6 +1753,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         
         if let buttonPanelView = self.buttonPanel.view {
             buttonPanelView.alpha = 0.0
+        }
+        if let sgPlaybackButtonPanelView = self.playbackButtonPanel.view {
+            sgPlaybackButtonPanelView.alpha = 0.0
         }
         
         self.backwardButton.alpha = 0.0
@@ -1763,20 +1838,24 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
     }
 
-    private func deleteButtonSourceView() -> UIView? {
+    private func buttonSourceView(id: String) -> UIView? {
         guard let buttonPanelView = self.buttonPanel.view as? GlassControlPanelComponent.View else {
             return nil
         }
-        if let rightItemView = buttonPanelView.rightItemView, let itemView = rightItemView.itemView(id: AnyHashable("delete")) {
-            return itemView
-        } else if let centerItemView = buttonPanelView.centerItemView, let itemView = centerItemView.itemView(id: AnyHashable("delete")) {
-            return itemView
+        for groupView in [buttonPanelView.leftItemView, buttonPanelView.centerItemView, buttonPanelView.rightItemView] {
+            if let groupView, let itemView = groupView.itemView(id: AnyHashable(id)) {
+                return itemView
+            }
         }
         return buttonPanelView
     }
     
     private func presentDeleteContextMenu(items: [ContextMenuItem], presentationData: PresentationData) {
-        guard let controller = self.controllerInteraction?.controller(), let sourceView = self.deleteButtonSourceView() else {
+        self.presentButtonContextMenu(sourceId: "delete", items: items, presentationData: presentationData)
+    }
+    
+    private func presentButtonContextMenu(sourceId: String, items: [ContextMenuItem], presentationData: PresentationData, keepInteracting: (() -> Bool)? = nil) {
+        guard let controller = self.controllerInteraction?.controller(), let sourceView = self.buttonSourceView(id: sourceId) else {
             self.interacting?(false)
             return
         }
@@ -1786,6 +1865,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             items: .single(ContextController.Items(content: .list(items)))
         )
         contextController.dismissed = { [weak self] in
+            if let keepInteracting, keepInteracting() {
+                return
+            }
             self?.interacting?(false)
         }
         controller.presentInGlobalOverlay(contextController)
@@ -2177,26 +2259,28 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                             }
                         }
                         
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        let items: [ActionSheetItem] = [
-                            ActionSheetButtonItem(title: singleText, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                shareAction([currentMessage])
-                            }),
-                            ActionSheetButtonItem(title: multipleText, color: .accent, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                shareAction(messages.map { $0._asMessage() })
-                            })
-                        ]
-                        
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items),
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
+                        let shareSelected = Atomic<Bool>(value: false)
+                        let items: [ContextMenuItem] = [
+                            .action(ContextMenuActionItem(text: singleText, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+                            }, action: { c, _ in
+                                let _ = shareSelected.swap(true)
+                                c?.dismiss(completion: {
+                                    shareAction([currentMessage])
                                 })
-                            ])
-                        ])
-                        strongSelf.controllerInteraction?.presentController(actionSheet, nil)
+                            })),
+                            .action(ContextMenuActionItem(text: multipleText, icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+                            }, action: { c, _ in
+                                let _ = shareSelected.swap(true)
+                                c?.dismiss(completion: {
+                                    shareAction(messages.map { $0._asMessage() })
+                                })
+                            }))
+                        ]
+                        strongSelf.presentButtonContextMenu(sourceId: "forward", items: items, presentationData: presentationData.withUpdated(theme: defaultDarkColorPresentationTheme), keepInteracting: {
+                            return shareSelected.with { $0 }
+                        })
                     }
                 }
             })
@@ -2439,6 +2523,15 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 videoFramePreviewNode?.removeFromSupernode()
             })
         }
+    }
+
+
+    var sgDisplayFullscreenButtonInItems: Bool {
+        return self.buttonsState?.displayFullscreenButton == true
+    }
+
+    var sgDisplaySettingsButtonInItems: Bool {
+        return self.buttonsState?.displayDeleteButton != false
     }
 }
 

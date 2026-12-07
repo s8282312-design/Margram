@@ -19,8 +19,9 @@ import MetalEngine
 import DeviceAccess
 import LibYuvBinding
 import PresentationDataUtils
+import TelegramUIPreferences
 
-final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
+final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
         var offsetFraction: CGFloat
         
@@ -84,6 +85,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var isMicrophoneMutedDisposable: Disposable?
     private var audioLevelDisposable: Disposable?
     private var audioOutputCheckTimer: Foundation.Timer?
+    /// The last decision logged by `setupAudioOutputForVideoIfNeeded`, which runs every second while video is on, and
+    /// the output it was made for.
+    private var loggedVideoAudioOutputDecision: (decision: CallVideoAudioOutputDecision, output: AudioSessionOutput)?
     
     private var applicationInForegroundDisposable: Disposable?
     
@@ -94,7 +98,13 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var notifyDismissedInteractivelyOnPanGestureApply: Bool = false
     
     private var signalQualityTimer: Foundation.Timer?
-    
+
+    // Debug Settings ▸ "Call video debug controls".
+    private var videoDebugOverlay: CallVideoDebugOverlayView?
+    private var videoDebugStatsLine: String?
+    private var videoDebugStatsDisposable: Disposable?
+    private var videoDebugOverlayArea: CGRect?
+
     init(
         sharedContext: SharedAccountContext,
         presentationData: PresentationData,
@@ -220,6 +230,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteAudioMuted: false,
             localVideo: nil,
             remoteVideo: nil,
+            isRemoteVideoPaused: false,
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
@@ -247,8 +258,30 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.callScreen.addIncomingAudioLevel(value: audioLevel)
         })
         
-        self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
-        
+        // Its delegate is the node's (`gestureRecognizerShouldBegin` below): this node's view is not an `_ASDisplayView`,
+        // which would ask the node, so without a delegate nothing would.
+        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
+        self.view.addGestureRecognizer(panRecognizer)
+
+        if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
+            let videoDebugOverlay = CallVideoDebugOverlayView()
+            videoDebugOverlay.action = { [weak self] in
+                self?.presentVideoDebugControls()
+            }
+            self.videoDebugOverlay = videoDebugOverlay
+            self.containerView.addSubview(videoDebugOverlay)
+            self.updateVideoDebugOverlay()
+            self.videoDebugStatsDisposable = (callImpl.videoStatsLine()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] line in
+                guard let self else {
+                    return
+                }
+                self.videoDebugStatsLine = line
+                self.updateVideoDebugOverlay()
+            })
+        }
+
         self.signalQualityTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true, block: { [weak self] _ in
             guard let self else {
                 return
@@ -308,8 +341,85 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
         self.applicationInForegroundDisposable?.dispose()
+        self.videoDebugStatsDisposable?.dispose()
     }
-    
+
+    private func updateVideoDebugOverlay() {
+        guard let videoDebugOverlay = self.videoDebugOverlay, let callImpl = self.call as? PresentationCallImpl else {
+            return
+        }
+        videoDebugOverlay.update(overrides: callImpl.videoSendOverrides, statsLine: self.videoDebugStatsLine)
+        if let area = self.videoDebugOverlayArea {
+            let height = videoDebugOverlay.layout(width: area.width)
+            videoDebugOverlay.frame = CGRect(origin: area.origin, size: CGSize(width: area.width, height: height))
+        }
+    }
+
+    // The controls apply to this phone's camera only; the peer decodes what arrives.
+    private func presentVideoDebugControls() {
+        guard let callImpl = self.call as? PresentationCallImpl else {
+            return
+        }
+        let presentationData = self.presentationData
+        let current = callImpl.videoSendOverrides
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        let bitrateTitle = current.maxBitrateKbps > 0 ? "\(current.maxBitrateKbps) kbps" : "default (1200)"
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: [
+                ActionSheetTextItem(title: "This phone's camera; call versions 10.0.0 and 11.0.0 only"),
+                ActionSheetButtonItem(title: "Codec: \(current.codec ?? "auto")", color: .accent, action: { [weak self, weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let options: [(String, OngoingCallVideoSendOverrides)] = ([nil, "AV1", "H265", "H264", "VP9", "VP8"] as [String?]).map { codec in
+                        var updated = current
+                        updated.codec = codec
+                        return (codec ?? "Auto", updated)
+                    }
+                    self?.presentVideoDebugChoices(title: "Send codec", options: options, current: current)
+                }),
+                ActionSheetButtonItem(title: "Max bitrate: \(bitrateTitle)", color: .accent, action: { [weak self, weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let options: [(String, OngoingCallVideoSendOverrides)] = ([0, 150, 300, 600, 1000, 1500, 2000, 3000, 5000] as [Int32]).map { kbps in
+                        var updated = current
+                        updated.maxBitrateKbps = kbps
+                        return (kbps > 0 ? "\(kbps) kbps" : "Default (1200 kbps)", updated)
+                    }
+                    self?.presentVideoDebugChoices(title: "Max send bitrate", options: options, current: current)
+                })
+            ]),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present?(actionSheet)
+    }
+
+    private func presentVideoDebugChoices(title: String, options: [(String, OngoingCallVideoSendOverrides)], current: OngoingCallVideoSendOverrides) {
+        let presentationData = self.presentationData
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: title)]
+        for (optionTitle, value) in options {
+            items.append(ActionSheetButtonItem(title: value == current ? "✓ \(optionTitle)" : optionTitle, color: .accent, action: { [weak self, weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                guard let self, let callImpl = self.call as? PresentationCallImpl else {
+                    return
+                }
+                callImpl.setVideoSendOverrides(value)
+                self.updateVideoDebugOverlay()
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present?(actionSheet)
+    }
+
     func updateAudioOutputs(availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?) {
         self.availableAudioOutputs = availableOutputs
         self.currentAudioOutput = currentOutput
@@ -369,8 +479,12 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         case .active:
             switch callState.videoState {
             case .active(let isScreencast, _), .paused(let isScreencast, _):
-                let _ = isScreencast
-                self.call.disableVideo()
+                if isScreencast, let call = self.call as? PresentationCallImpl {
+                    // disableVideo() does nothing while sharing (there is no camera capturer).
+                    call.disableScreencast()
+                } else {
+                    self.call.disableVideo()
+                }
             default:
                 DeviceAccess.authorizeAccess(to: .camera(.videoCall), onlyCheck: true, presentationData: self.presentationData, present: { [weak self] c, a in
                     if let strongSelf = self {
@@ -430,7 +544,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                                 Queue.mainQueue().after(0.1) {
                                     self?.call.switchVideoCamera()
                                 }
-                            })
+                            }, presentCaptureKitPicker: (self.call as? PresentationCallImpl)?.usesScreenCaptureKit == true ? { [weak self] in
+                                (self?.call as? PresentationCallImpl)?.presentScreencastCaptureKitPicker()
+                            } : nil)
                             self.present?(controller)
                             
                             updateLayoutImpl = { [weak controller] layout, navigationBarHeight in
@@ -459,22 +575,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.ayuFinishRecording()
             return
         }
-        let code = self.presentationData.strings.baseLanguageCode
-        let russian = code == "ru" || code == "be"
-        let ukrainian = code == "uk"
-        let title = ukrainian ? "Запис дзвінка" : (russian ? "Запись звонка" : "Record call")
-        let text = ukrainian ? "Запис розмови без згоди співрозмовника в багатьох країнах незаконний. Попередьте співрозмовника. Сигнал на початку запису почує й він. Запис збережеться в Обраному." : (russian ? "Запись разговора без согласия собеседника во многих странах незаконна. Предупредите собеседника. Сигнал в начале записи услышит и он. Запись сохранится в Избранном." : "Recording a conversation without the other person's consent is illegal in many countries. Let them know. The beep at the start is heard by them too. The recording is saved to Saved Messages.")
-        let withBeep = ukrainian ? "Записувати із сигналом" : (russian ? "Записывать с сигналом" : "Record with a beep")
-        let withoutBeep = ukrainian ? "Записувати без сигналу" : (russian ? "Записывать без сигнала" : "Record without a beep")
-        let controller = textAlertController(sharedContext: self.sharedContext, title: title, text: text, actions: [
-            TextAlertAction(type: .defaultAction, title: withBeep, action: { [weak self] in
-                self?.ayuStartRecording(beep: true)
-            }),
-            TextAlertAction(type: .genericAction, title: withoutBeep, action: { [weak self] in
-                self?.ayuStartRecording(beep: false)
-            }),
-            TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})
-        ])
+        let controller = ayuCallRecordingAlert(sharedContext: self.sharedContext, strings: self.presentationData.strings, start: { [weak self] beep in
+            self?.ayuStartRecording(beep: beep)
+        })
         self.present?(controller)
     }
 
@@ -485,23 +588,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
 
     private func ayuFinishRecording() {
         self.callScreen.isRecording = false
-        let context = self.call.context
-        let peerTitle = self.call.peer?.debugDisplayTitle ?? ""
-        let code = self.presentationData.strings.baseLanguageCode
-        AyuCallRecording.stop(completion: { url, duration in
-            guard let url else {
-                return
-            }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "dd.MM.yyyy HH:mm"
-            let stamp = formatter.string(from: Date())
-            let label = code == "uk" ? "Запис дзвінка" : ((code == "ru" || code == "be") ? "Запись звонка" : "Call recording")
-            let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value
-            let id = Int64.random(in: Int64.min ... Int64.max)
-            let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: LocalFileReferenceMediaResource(localFilePath: url.path, randomId: id), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "audio/mp4", size: size, attributes: [.FileName(fileName: url.lastPathComponent), .Audio(isVoice: false, duration: Int(duration.rounded()), title: peerTitle.isEmpty ? label : label + " · " + peerTitle, performer: stamp, waveform: nil)], alternativeRepresentations: [])
-            let caption = label + (peerTitle.isEmpty ? "" : " · " + peerTitle) + " · " + stamp
-            let _ = enqueueMessages(account: context.account, peerId: context.account.peerId, messages: [.message(text: caption, attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]).startStandalone()
-        })
+        ayuFinishCallRecording(context: self.call.context, peerTitle: self.call.peer?.debugDisplayTitle ?? "", languageCode: self.presentationData.strings.baseLanguageCode)
     }
 
     func updateCallState(_ callState: PresentationCallState) {
@@ -639,6 +726,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             
             callScreenState.lifecycleState = mappedLifecycleState
             callScreenState.remoteVideo = self.remoteVideo
+            callScreenState.isRemoteVideoPaused = self.remoteVideo != nil && callState.remoteVideoState.isPaused
             callScreenState.localVideo = self.localVideo
             
             switch callState.remoteBatteryLevel {
@@ -690,13 +778,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             return
         }
         if callScreenState.localVideo != nil || callScreenState.remoteVideo != nil {
-            switch currentAudioOutput {
-            case .headphones, .speaker:
-                break
-            case let .port(port) where port.type == .bluetooth || port.type == .wired:
-                break
-            default:
-                self.setCurrentAudioOutput?(.speaker)
+            let availableAudioOutputs = self.availableAudioOutputs ?? []
+            let decision = CallVideoAudioOutputDecision(hasVideo: true, currentOutput: currentAudioOutput, availableOutputs: availableAudioOutputs)
+            if self.loggedVideoAudioOutputDecision?.decision != decision || self.loggedVideoAudioOutputDecision?.output != currentAudioOutput {
+                self.loggedVideoAudioOutputDecision = (decision, currentAudioOutput)
+                Logger.shared.log("CallControllerNodeV2", "video audio output: \(decision); current \(currentAudioOutput.callLogDescription), available [\(availableAudioOutputs.map(\.callLogDescription).joined(separator: ", "))]")
+            }
+            if let output = decision.output {
+                self.setCurrentAudioOutput?(output)
             }
             
             if self.audioOutputCheckTimer == nil {
@@ -708,6 +797,7 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 })
             }
         } else {
+            self.loggedVideoAudioOutputDecision = nil
             if let audioOutputCheckTimer = self.audioOutputCheckTimer {
                 self.audioOutputCheckTimer = nil
                 audioOutputCheckTimer.invalidate()
@@ -818,6 +908,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     func expandFromPipIfPossible() {
     }
     
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Two fingers on a full-screen video start a pinch to zoom it (`PrivateCallScreen`), not a swipe to minimize.
+        if gestureRecognizer is UIPanGestureRecognizer && gestureRecognizer.view === self.view && gestureRecognizer.numberOfTouches >= 2 && self.callScreen.isVideoZoomable(at: gestureRecognizer.location(in: self.callScreen)) {
+            return false
+        }
+        // As before the pan had this delegate: the view's own answer (yes) decides.
+        return true
+    }
+    
     @objc private func panGesture(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began, .changed:
@@ -912,7 +1011,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 fold = division
             }
             self.callScreen.sideColumnBackButtonFrame = layout.sideColumnNavigationButtonFrame
-            self.callScreen.update(
+            if let videoDebugOverlay = self.videoDebugOverlay {
+                // Under the screen's top row (back button, title), across the band.
+                let sideInset: CGFloat = 16.0
+                self.videoDebugOverlayArea = CGRect(x: callScreenInsets.left + sideInset, y: callScreenInsets.top + 52.0, width: layout.size.width - callScreenInsets.left - callScreenInsets.right - sideInset * 2.0, height: 0.0)
+                self.updateVideoDebugOverlay()
+                self.containerView.bringSubviewToFront(videoDebugOverlay)
+            }
+self.callScreen.update(
                 size: layout.size,
                 insets: callScreenInsets,
                 interfaceOrientation: interfaceOrientation,

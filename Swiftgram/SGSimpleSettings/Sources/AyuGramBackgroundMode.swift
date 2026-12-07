@@ -82,6 +82,7 @@ public enum AyuGramBackgroundLean {
     }
 
     public static func update(isActive: Bool) {
+        let isActive = isActive && AyuGramPower.backgroundPause
         AyuGramBackgroundLean.lock.lock()
         let changed = AyuGramBackgroundLean.value != isActive
         AyuGramBackgroundLean.value = isActive

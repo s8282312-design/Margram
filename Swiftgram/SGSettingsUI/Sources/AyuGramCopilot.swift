@@ -100,7 +100,7 @@ func ayuGramStripEmoji(_ text: String) -> String {
     return result.components(separatedBy: .whitespaces).filter({ !$0.isEmpty }).joined(separator: " ")
 }
 
-private func ayuGramCopilotTranscript(messages: [EngineMessage], accountPeerId: EnginePeer.Id, isGroup: Bool) -> (text: String, mine: Int, emojiShare: Double) {
+func ayuGramCopilotTranscript(messages: [EngineMessage], accountPeerId: EnginePeer.Id, isGroup: Bool) -> (text: String, mine: Int, emojiShare: Double) {
     var mineTotal = 0
     var mineEmoji = 0
     for message in messages.suffix(20) where !message.flags.contains(.Incoming) && !message.text.isEmpty {

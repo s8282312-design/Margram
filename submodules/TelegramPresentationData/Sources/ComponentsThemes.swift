@@ -57,7 +57,19 @@ public extension NavigationBarTheme {
             } else {
                 hideBackground = false
             }
-            self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: theme.buttonColor, disabledButtonColor: theme.disabledButtonColor, primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : theme.badgeBackgroundColor, badgeTextColor: hideBadge ? .clear : theme.badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: rootControllerTheme.list.itemCheckColors.fillColor, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: rootControllerTheme.list.itemCheckColors.foregroundColor, glassStyle: glassStyle, backgroundColor: hideBackground ? .clear : theme.blurredBackgroundColor, opaqueBackgroundColor: hideBackground ? .clear : theme.opaqueBackgroundColor, enableBackgroundBlur: true, separatorColor: hideBackground ? .clear : theme.separatorColor, badgeStrokeColor: hideBadge ? .clear : theme.badgeStrokeColor)
+            let barBackground: UIColor
+            let enableBlur: Bool
+            let barSeparator: UIColor
+            if AyuAndroidUI.isEnabled {
+                barBackground = hideBackground ? .clear : theme.opaqueBackgroundColor
+                enableBlur = false
+                barSeparator = hideBackground ? .clear : UIColor(white: 0.0, alpha: 0.12)
+            } else {
+                barBackground = hideBackground ? .clear : theme.blurredBackgroundColor
+                enableBlur = true
+                barSeparator = hideBackground ? .clear : theme.separatorColor
+            }
+            self.init(overallDarkAppearance: rootControllerTheme.overallDarkAppearance, buttonColor: theme.buttonColor, disabledButtonColor: theme.disabledButtonColor, primaryTextColor: theme.primaryTextColor, badgeBackgroundColor: hideBadge ? .clear : theme.badgeBackgroundColor, badgeTextColor: hideBadge ? .clear : theme.badgeTextColor, edgeEffectColor: edgeEffectColor ?? rootControllerTheme.list.plainBackgroundColor, accentButtonColor: rootControllerTheme.list.itemCheckColors.fillColor, accentDisabledButtonColor: rootControllerTheme.chat.inputPanel.panelControlDisabledColor, accentForegroundColor: rootControllerTheme.list.itemCheckColors.foregroundColor, glassStyle: glassStyle, backgroundColor: barBackground, opaqueBackgroundColor: hideBackground ? .clear : theme.opaqueBackgroundColor, enableBackgroundBlur: enableBlur, separatorColor: barSeparator, badgeStrokeColor: hideBadge ? .clear : theme.badgeStrokeColor)
         } else {
             let buttonColor = rootControllerTheme.chat.inputPanel.panelControlColor
             let badgeTextColor: UIColor = rootControllerTheme.overallDarkAppearance ? .black : rootControllerTheme.list.itemCheckColors.foregroundColor

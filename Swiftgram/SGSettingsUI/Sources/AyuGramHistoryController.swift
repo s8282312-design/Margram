@@ -268,8 +268,13 @@ public func ayuGramHistoryController(context: AccountContext, messageId: Message
             controller.present(sheet, in: .window(.root))
         case let .author(id):
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: PeerId(id))) |> deliverOnMainQueue).startStandalone(next: { peer in
-                if let peer, let profile = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    (controller.navigationController as? NavigationController)?.pushViewController(profile)
+                guard let peer else {
+                    return
+                }
+                Task { @MainActor in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { profile in
+                        (controller.navigationController as? NavigationController)?.pushViewController(profile)
+                    })
                 }
             })
         case let .chat(peer, id):

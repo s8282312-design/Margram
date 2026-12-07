@@ -128,6 +128,7 @@
 "Ayu.ClearHistory" = "ඉතිහාසය හිස් කරන්න";
 "Ayu.EmptyHistory" = "තවම ඉතිහාසයක් නැත";
 "Ayu.SaveMedia" = "හැඹිලිගත මාධ්‍ය සුරකින්න";
+"Ayu.BackgroundDimming" = "පසුබිම අඳුරු කිරීම";
 "Ayu.BeforeEdit" = "සංස්කරණයට පෙර";
 "Ayu.Deleted" = "මකා දමන ලදී";
 "Ayu.ServerPresence" = "සේවාදායකයේ: %@";
@@ -146,6 +147,9 @@
 "Ayu.HistoryInfo" = "තෝරාගත් කතාබස් පමණි. හැඹිලි ඡායාරූප සහ පෙළ: දින 30ක්, වාර්තා 200ක් දක්වා. රහස් සහ අතුරුදහන් වන පණිවිඩ ඇතුළත් නොවේ.";
 "Ayu.ReadWarning" = "මෙම පණිවිඩය දක්වා කතාබස කියවූ බව දන්වන්නද?";
 "Ayu.ViewWarning" = "නැරඹූ බව දන්වා අතුරුදහන් වන මාධ්‍ය කාලකය අරඹන්නද?";
+
+"Ayu.RowOpacity" = "කතාබස් පේළිවල පාරාන්ධතාව";
+"Ayu.MediaImportError" = "ගොනුව ආයාත කළ නොහැක. උපරිමය: 100 MB.";
 "Ayu.SilentSending" = "ශබ්දයකින් තොරව යවන්න";
 "Ayu.SilentNever" = "කිසිදා නැත";
 "Ayu.SilentInGhost" = "අවතාර ප්‍රකාරයේදී";
@@ -212,6 +216,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "පහළ වීඩියෝ පාලක";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

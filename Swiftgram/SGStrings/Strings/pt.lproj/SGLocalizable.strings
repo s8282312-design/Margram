@@ -400,6 +400,7 @@
 "Ayu.ClearHistory" = "Limpar histórico";
 "Ayu.EmptyHistory" = "Ainda sem histórico";
 "Ayu.SaveMedia" = "Guardar mídia em cache";
+"Ayu.BackgroundDimming" = "Escurecimento do fundo";
 "Ayu.BeforeEdit" = "Antes da edição";
 "Ayu.Deleted" = "Apagado";
 "Ayu.ServerPresence" = "No servidor: %@";
@@ -418,6 +419,9 @@
 "Ayu.HistoryInfo" = "Apenas conversas selecionadas. Fotos em cache e texto: 30 dias, até 200 registos. Sem mensagens secretas ou temporárias.";
 "Ayu.ReadWarning" = "Confirmar a leitura da conversa até esta mensagem?";
 "Ayu.ViewWarning" = "Confirmar a visualização e iniciar o temporizador do conteúdo temporário?";
+
+"Ayu.RowOpacity" = "Opacidade das linhas de conversa";
+"Ayu.MediaImportError" = "Não foi possível importar o ficheiro. Máximo: 100 MB.";
 "Ayu.SilentSending" = "Enviar sem som";
 "Ayu.SilentNever" = "Nunca";
 "Ayu.SilentInGhost" = "No modo fantasma";
@@ -484,6 +488,19 @@
 "Ayu.Guard.ResetTitle" = "Log out?";
 "Ayu.Guard.ResetText" = "You will need to log in again with a code. Your chats stay on Telegram's servers. The old session key stops working right away.";
 "Ayu.Guard.ResetConfirm" = "Log out";
+"Ayu.LegacyLayout" = "Legacy AyuGram UI";
+"Ayu.LegacyLayoutInfo" = "All AyuGram settings on one screen, as before the tabs. Applies after restart.";
+"Ayu.Plugins.TranslateDescriptions" = "Translate plugin descriptions";
+"Ayu.Plugins.Perm.translate" = "Translate text";
+"Ayu.Market.More" = "More";
+"Ayu.Market.Less" = "Less";
+"Ayu.Market.OpenSettings" = "Open settings";
+"Ayu.Market.TranslatedShowOriginal" = "Translated · Show original";
+"Ayu.Market.ShowTranslation" = "Show translation";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
+"Settings.videoControlsInFooter" = "Controles de vídeo em baixo";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";
 "Ayu.Py.InstallKind" = "exteraGram plugin (Python)";
 "Ayu.Py.InstallAccess" = "Python plugins can read and send messages and use the network.";
 "Ayu.Py.Compat.Full" = "Compatible with AyuGram.";

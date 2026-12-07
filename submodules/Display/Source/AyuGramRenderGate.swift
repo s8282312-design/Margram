@@ -73,6 +73,9 @@ public enum AyuGramThermalTier: Int, Comparable {
 
 public enum AyuGramThermalBudget {
     public static var tier: AyuGramThermalTier {
+        if !AyuGramPower.thermalAdaptive {
+            return .nominal
+        }
         let info = ProcessInfo.processInfo
         switch info.thermalState {
         case .critical:

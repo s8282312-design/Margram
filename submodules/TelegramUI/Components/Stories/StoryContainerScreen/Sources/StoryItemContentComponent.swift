@@ -4,6 +4,7 @@ import Display
 import ComponentFlow
 import AccountContext
 import TelegramCore
+import SGSimpleSettings
 import AsyncDisplayKit
 import PhotoResources
 import SwiftSignalKit
@@ -356,7 +357,7 @@ final class StoryItemContentComponent: Component {
                             useLargeThumbnail: false,
                             autoFetchFullSizeThumbnail: false,
                             tempFilePath: nil,
-                            captureProtected: component.item.isForwardingDisabled,
+                            captureProtected: component.item.isForwardingDisabled && !AyuGramSettings.shared.extra.allowScreenshots,
                             hintDimensions: file.dimensions?.cgSize,
                             storeAfterDownload: nil,
                             displayImage: false,
@@ -477,7 +478,8 @@ final class StoryItemContentComponent: Component {
                         isConference: false,
                         beginWithVideo: false,
                         sharedAudioContext: nil,
-                        unmuteByDefault: false
+                        unmuteByDefault: false,
+                        isRtmpStream: liveStream.kind == .rtmp
                     )
                     self.mediaStreamCall = mediaStreamCall
                     
@@ -776,7 +778,7 @@ final class StoryItemContentComponent: Component {
                 availableReactions: component.availableReactions,
                 entityFiles: component.entityFiles,
                 size: size,
-                isCaptureProtected: component.item.isForwardingDisabled,
+                isCaptureProtected: component.item.isForwardingDisabled && !AyuGramSettings.shared.extra.allowScreenshots,
                 attemptSynchronous: synchronousLoad,
                 isActive: self.progressMode.mode == .play,
                 transition: transition
@@ -971,7 +973,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: component.item.isForwardingDisabled && !AyuGramSettings.shared.extra.allowScreenshots,
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )
@@ -1150,7 +1152,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: component.item.isForwardingDisabled && !AyuGramSettings.shared.extra.allowScreenshots,
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )
@@ -1336,9 +1338,10 @@ final class StoryItemContentComponent: Component {
                     transition: unsuportedTransition,
                     component: AnyComponent(ButtonComponent(
                         background: ButtonComponent.Background(
+                            style: .glass,
                             color: environment.theme.list.itemCheckColors.fillColor,
                             foreground: environment.theme.list.itemCheckColors.foregroundColor,
-                            pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.7)
+                            pressedColor: environment.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
                         ),
                         content: AnyComponentWithIdentity(id: AnyHashable(""), component: AnyComponent(Text(text: component.strings.Story_UnsupportedAction, font: Font.semibold(17.0), color: environment.theme.list.itemCheckColors.foregroundColor
                         ))),
@@ -1352,7 +1355,7 @@ final class StoryItemContentComponent: Component {
                         }
                     )),
                     environment: {},
-                    containerSize: CGSize(width: 240.0, height: 50.0)
+                    containerSize: CGSize(width: 240.0, height: 52.0)
                 )
                 
                 let spacing: CGFloat = 24.0
